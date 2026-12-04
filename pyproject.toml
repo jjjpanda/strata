@@ -1,0 +1,17 @@
+[project]
+name = "strata"
+version = "0.1.0"
+description = "Score how hard an LLM reply is to read, from its layout and its grammar trees."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["ufal.udpipe==1.4.0.1"]
+
+[project.scripts]
+strata = "strata.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"

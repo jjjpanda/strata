@@ -1,0 +1,1 @@
+test_command = "uv run pytest -q"

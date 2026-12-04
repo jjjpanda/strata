@@ -1,0 +1,127 @@
+version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/53/6f443c9a4a8358a93a6792e2acffb9d9d5cb0a5cfd8802644b7b1c9a02e4/colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44", size = 27697, upload-time = "2022-10-25T02:36:22.414Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6", size = 25335, upload-time = "2022-10-25T02:36:20.889Z" },
+]
+
+[[package]]
+name = "iniconfig"
+version = "2.3.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/e1/2069291243c926a2ff1cd706c7f3eeb9b62144bf60f77c9fb9ff2fb26bd3/iniconfig-2.3.1.tar.gz", hash = "sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960", size = 21209, upload-time = "2026-10-06T22:48:38.076Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl", hash = "sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7", size = 7552, upload-time = "2026-10-06T22:48:36.959Z" },
+]
+
+[[package]]
+name = "packaging"
+version = "26.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/75/ffb1dc0ed12352139fb4ca0e3fde4325a23e3d0f3f40efe89717bc4f557b/packaging-26.4.tar.gz", hash = "sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a", size = 355877, upload-time = "2026-11-23T21:44:11.152Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl", hash = "sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2", size = 140049, upload-time = "2026-11-23T21:44:09.531Z" },
+]
+
+[[package]]
+name = "pluggy"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/db/7fc19e6f2dc92a966727031389fc2e08b558f0f25eb7403c1119ad4713cd/pluggy-1.7.0.tar.gz", hash = "sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8", size = 123304, upload-time = "2026-10-15T09:50:58.343Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl", hash = "sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec", size = 27082, upload-time = "2026-10-15T09:50:56.808Z" },
+]
+
+[[package]]
+name = "pygments"
+version = "2.21.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c", size = 5005329, upload-time = "2026-08-17T08:02:48.824Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9", size = 1250147, upload-time = "2026-08-17T08:02:44.912Z" },
+]
+
+[[package]]
+name = "pytest"
+version = "9.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "iniconfig" },
+    { name = "packaging" },
+    { name = "pluggy" },
+    { name = "pygments" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl", hash = "sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588", size = 411776, upload-time = "2026-10-27T21:30:19.131Z" },
+]
+
+[[package]]
+name = "strata"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "ufal-udpipe" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ufal-udpipe", specifier = "==1.4.0.1" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest" }]
+
+[[package]]
+name = "ufal-udpipe"
+version = "1.4.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/5d/b72d4bdaa70f2ed9880aaa7484e2e4072b063ea3b744318117ae51f50c46/ufal_udpipe-1.4.0.1.tar.gz", hash = "sha256:42b3c19888f3228ffb6d91c0991c949e378c5dafecc12008c089a1f4182357d7", size = 356800, upload-time = "2025-11-20T19:31:06.498Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/29/3a/22775a053ac192182759cf1fe1ba1fcaad3a62e95905404c8c1daf85b875/ufal_udpipe-1.4.0.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:d40321caff2baaf58d0fa5bd232847ed420788d59e2f023bcae55092a9fab364", size = 895445, upload-time = "2025-11-20T19:32:47.618Z" },
+    { url = "https://files.pythonhosted.org/packages/52/f8/923f8130c884e867ecb6d43e54350a532543fded362b0e9d964e21a20e2b/ufal_udpipe-1.4.0.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:0a1bfea0a3ba8bfefe00a80d91cdb1e35764bd207f3887326deb4035336c9f97", size = 862824, upload-time = "2025-11-20T19:32:49.83Z" },
+    { url = "https://files.pythonhosted.org/packages/20/3d/edf052113e4e09d90d1de50369c4bfbdef911949d5a5e105c18d6f04ab37/ufal_udpipe-1.4.0.1-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9273023f60994314324b2fadd10b70d44bc58d6c4a8fbfe0870d58e51b38f9f5", size = 876953, upload-time = "2025-11-20T19:32:52.084Z" },
+    { url = "https://files.pythonhosted.org/packages/13/01/53170afceb3a50a397c6f8e1f9386c4138a4dc454f8bd82c4aa36eaec1aa/ufal_udpipe-1.4.0.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:df35f60a741e3de2fda6f2a35e52940b1f46905a9cfccb3ed754447b0a5f14e3", size = 953780, upload-time = "2025-11-20T19:32:54.427Z" },
+    { url = "https://files.pythonhosted.org/packages/61/f2/108c0d8353d87c198063064de6dfe284893f0a38c66dec38d436e991fea9/ufal_udpipe-1.4.0.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:37743c44b7ad77715eeac2be411c8add21cf2f159392f4727d2cffed02c66362", size = 1882704, upload-time = "2025-11-20T19:32:58.652Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/bd/5f3d8cd99af77e877e520609504fb03c6899b71f5092bf9feed7a4bfa60f/ufal_udpipe-1.4.0.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:4245f4ee698a18d74ad908cf0ad45373c7178e20ffdf71b121e5e36bb424c55a", size = 2003991, upload-time = "2025-11-20T19:33:02.467Z" },
+    { url = "https://files.pythonhosted.org/packages/78/88/e8e2a1341afee331f37bf81469a5b1a291b1a606ae80f33f08b0ade00ed8/ufal_udpipe-1.4.0.1-cp312-cp312-win32.whl", hash = "sha256:9d7826a95c6c3e49727e45976df2428ae2cb9302a07c1bf6e2721a0fe22f16b8", size = 721753, upload-time = "2025-11-20T19:33:05.087Z" },
+    { url = "https://files.pythonhosted.org/packages/04/e5/c3ee5f8fc497bf31176bf5e11e9dcdbe1f10fa39bb33dba35104d6f981e1/ufal_udpipe-1.4.0.1-cp312-cp312-win_amd64.whl", hash = "sha256:2dca7fcd2de1364ae72a0430eb629c58998c25c3e8f020676670d2e4f3a3a8c3", size = 875169, upload-time = "2025-11-20T19:33:07.513Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/e9/598a4e57eaf99a0b76efefa50f7bfcd135fdc82ccfc9588a13c7d69f329e/ufal_udpipe-1.4.0.1-cp312-cp312-win_arm64.whl", hash = "sha256:a6c3d1301b424794bdf292df90b080f89267170ea3b6642fa812e2ba8f4935ea", size = 1013413, upload-time = "2025-11-20T19:33:10.708Z" },
+    { url = "https://files.pythonhosted.org/packages/27/e4/3b097e93bf3a0f932b235e8d6cad9a7065d2743a1aacf3251c1cceb1dd1f/ufal_udpipe-1.4.0.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:813ededb60537033534ffe637ffb6c65c85d4cd7778a9d0692cac8a6c65f096f", size = 910218, upload-time = "2025-11-20T19:33:13.118Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/82/fe13bcda5561434a5d8a941135a714ea0d43ea977a9554f857122352d36c/ufal_udpipe-1.4.0.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:6cfd02afd85d69f8c92d3c65369a9a0bde1d47fc3e318096194a5dc54820da86", size = 867775, upload-time = "2025-11-20T19:33:15.267Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/65/1ec3d382b3963ba813187b4abe4a24d15f3b80dc91fd72936fa3eb62fb15/ufal_udpipe-1.4.0.1-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5d5095318af5679fc0e883726d89e2db32f714a3ba2eb3f11c9f62738f995cb0", size = 876621, upload-time = "2025-11-20T19:33:17.929Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/db/768f20da4e12988893266431a2e3838f90cc56c4da31375dfc6781e3018a/ufal_udpipe-1.4.0.1-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4e557ae5acc22c330637b58ebb569d4d782fdd59b84bc80f9557d61df3890840", size = 953567, upload-time = "2025-11-20T19:33:20.154Z" },
+    { url = "https://files.pythonhosted.org/packages/43/03/a50b112322539592c7cb2aa284c712ccb2ee6370ceefbc42c56a260d3734/ufal_udpipe-1.4.0.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:a3ed88f77359029ad4f8dcfe87b5909fbabc90abe921971ee9267ae4a88000ce", size = 1882069, upload-time = "2025-11-20T19:33:23.811Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/66/c2f8aa6a2de543a29d443613dfecd231ad8d65577e957515374648333fa7/ufal_udpipe-1.4.0.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:41855727c4a94936b761607232a38e9ded628f8d3e77920397d01f3aef97c872", size = 2004010, upload-time = "2025-11-20T19:33:29.212Z" },
+    { url = "https://files.pythonhosted.org/packages/21/35/d61cc9034497935e5ef6ddec790cf059a93a742f4b782611d9fcf7c7d1d6/ufal_udpipe-1.4.0.1-cp313-cp313-win32.whl", hash = "sha256:0b6cb73d73fc006a8ceef0a9e7fa813e7b585d83ede707849b8837f887b23046", size = 721454, upload-time = "2025-11-20T19:33:35.265Z" },
+    { url = "https://files.pythonhosted.org/packages/56/af/5fb0fc39ad410e3a66d2ef1a1d78cdf5d673f85000d1276596e758674a5f/ufal_udpipe-1.4.0.1-cp313-cp313-win_amd64.whl", hash = "sha256:bdd770e4e07c8da43d449aa7d01b46b1e9e11a28132d6b8f5237d904f502f858", size = 875123, upload-time = "2025-11-20T19:33:39.039Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/05/348d7e919327dd88ad5902987e31ec93ef7839839c1b571c8278ff3914ed/ufal_udpipe-1.4.0.1-cp313-cp313-win_arm64.whl", hash = "sha256:20f2bba3e8f977239d4310c0684498369786ee7ca75c9d2ac34f8ffe0bc56dc7", size = 1013130, upload-time = "2025-11-20T19:33:42.173Z" },
+    { url = "https://files.pythonhosted.org/packages/50/38/4cf21fa1f9eb91b78d9c2f2de61e992961c91dfeac559a859ddf7cadae46/ufal_udpipe-1.4.0.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:a47720544fcc4f5d58577c6a370aa19fee60ca190c2e60420fff94b80940445f", size = 910095, upload-time = "2025-11-20T19:33:45.846Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/52/bea4cf6be28560f1cbecbe4469ef6df96158585661ce8212459129d8febb/ufal_udpipe-1.4.0.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:96b3ef87a93fdf537576bf28badb891655c87ea84c2d3f9c7d7b16c20b4298fc", size = 868232, upload-time = "2025-11-20T19:33:48.709Z" },
+    { url = "https://files.pythonhosted.org/packages/74/e8/70e6e82bebfe16f00e8900dd9f9006f5460e4861242a8a89643a23094ee5/ufal_udpipe-1.4.0.1-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4e9afe50a8979156ae5eeb07f34c677fc61fca5f9c3594aa87af617485c0f617", size = 876839, upload-time = "2025-11-20T19:33:51.211Z" },
+    { url = "https://files.pythonhosted.org/packages/38/4b/a07b49ab2dcc67d05ce1f549d379880333ec840c6ff7c7d8e95b99aaf08a/ufal_udpipe-1.4.0.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b10d725819a14416945784df460b765468031164e6fab260ee35ba37e5e86e2a", size = 953498, upload-time = "2025-11-20T19:33:54.053Z" },
+    { url = "https://files.pythonhosted.org/packages/40/33/3039974af6291dacf9d68baba04ee76d4139d1d5deb68ea27ad5c98b0c0b/ufal_udpipe-1.4.0.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:a5b976de21c70c6906df69a488f6abc0e222d76e1014e4238b10934a71cf3165", size = 1882230, upload-time = "2025-11-20T19:34:00.699Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/17/d1764cbe925573f552600178ee3334183a511e83457f58ae3f85a9fa35c9/ufal_udpipe-1.4.0.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:800f40c5f64468f4af95df0427108fd99986000f511ac9cb2323d67da1e2ba84", size = 2003806, upload-time = "2025-11-20T19:34:07.463Z" },
+    { url = "https://files.pythonhosted.org/packages/13/ea/46bc91a2a2f0245d11bc7aed95d8e689f41b6c939e3a1c714526c32b78d8/ufal_udpipe-1.4.0.1-cp314-cp314-win32.whl", hash = "sha256:e1d3625dcdd2571a4f0bfa2a80549a6a685a709e22ff655f78a1df1a191cc526", size = 741903, upload-time = "2025-11-20T19:34:13.183Z" },
+    { url = "https://files.pythonhosted.org/packages/03/9c/9fa7d95efddf833a6ba7d7d1d23699c5e450741ddd31a610235332b325ae/ufal_udpipe-1.4.0.1-cp314-cp314-win_amd64.whl", hash = "sha256:c10ed5879bbd39a40286f3c705ec2a1e4854ac3819a78b27403f924bf68d101e", size = 903639, upload-time = "2025-11-20T19:34:16.269Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/2f/282311bee27098147d94ea20ada80b7797a5d9d3a5cafa5143bd08c24bb2/ufal_udpipe-1.4.0.1-cp314-cp314-win_arm64.whl", hash = "sha256:8198bf39c4f42cf20f4ed583973a8166aa1d7a6e968a0f6a1dc3a3bbd9184bd4", size = 1049362, upload-time = "2025-11-20T19:34:19.879Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/d9/b14da2d5a840220b9f6287d97ee1c92a8b3f8a2d8fd1ae1fe2aa225c1e67/ufal_udpipe-1.4.0.1-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:59f2182cab178758e960d2fc43e9f12be61e05ddd4231f9d9412888bf074dfea", size = 915547, upload-time = "2025-11-20T19:34:22.656Z" },
+    { url = "https://files.pythonhosted.org/packages/38/fe/4a27b7d8f7019176d005a05e5dd4e30e6052002fd8683a626031417c2313/ufal_udpipe-1.4.0.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:45ce2c0b651a4af0803dad36b0d78bdd91d503cb0db41c5163d5a66ccbdb2f45", size = 871644, upload-time = "2025-11-20T19:34:25.19Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/9d/ce61c2a2853b3e363625a59dda0f0f50dfbfbf4c5ea49ad6bbbcc3aff516/ufal_udpipe-1.4.0.1-cp314-cp314t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2cbea8d4cce2221de5942dc4dcde5d3ea00b2101edc5f389e71e96fe5ce271cb", size = 871544, upload-time = "2025-11-20T19:34:27.33Z" },
+    { url = "https://files.pythonhosted.org/packages/81/46/950003bbf366f2af33533bbde1da507cd92ff71b47fa2cc50d56c4241f89/ufal_udpipe-1.4.0.1-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7957db5968f346d033875cb09d6c818c5e2480ae6501834400b24c6a17ad1f36", size = 947116, upload-time = "2025-11-20T19:34:30.155Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/5f/b5ce4ea9c59023549981d50d16998652bd4624a3cf306b2bc6fb4e205128/ufal_udpipe-1.4.0.1-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:6fa844a4bda3f7d85b310e6a1e3f42133e4169e5893c40a69cbaca345f2f6611", size = 1878186, upload-time = "2025-11-20T19:34:34.248Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/4d/541cf6964b0fa4a30f914fe4d023d33e1a24ef4118f99ff6ad75c5a985d1/ufal_udpipe-1.4.0.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:f5116d76fb3003926fbe58f41e0f745a4b0cd50487309a81634f5ce2c1ac6302", size = 1995598, upload-time = "2025-11-20T19:34:37.706Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/54/4634cec8fd687bda8b3b6c2cd8bcc5ba9d29c6711ff042745198b976dc8e/ufal_udpipe-1.4.0.1-cp314-cp314t-win32.whl", hash = "sha256:c3cbb13c28c808004b842ac27a1c98e324f8d5d0af417e9dd92ebb1924ca5099", size = 746824, upload-time = "2025-11-20T19:34:40.301Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/ab/f1ba2a9d9a4b1181a815c7614086762b5b0e3f9709c68eff0c314bf79724/ufal_udpipe-1.4.0.1-cp314-cp314t-win_amd64.whl", hash = "sha256:9cebc96a3c963b70a3cef44fd620de79387bd6fb4885616ab5942863e4724bbc", size = 915612, upload-time = "2025-11-20T19:34:42.322Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/3d/d3233eed9060ca50ad75a2d6c4215eb91a881f00f301c23268844e90e367/ufal_udpipe-1.4.0.1-cp314-cp314t-win_arm64.whl", hash = "sha256:9ff259be27113cdd4d7d6f8953f74b340ea918b61776520ff54e8ce6330d5da9", size = 1053710, upload-time = "2025-11-20T19:34:45.702Z" },
+]

@@ -1,0 +1,43 @@
+# strata
+
+Scores how hard an LLM reply is to read, from its Markdown layout and the grammar tree of each sentence.
+
+![grammar tree of an example sentence](docs/example.svg)
+
+- Too many words in the reply, a sentence, a paragraph or a line run
+- Too many ideas (clauses) on one line
+- Rare long words, and linked words placed far apart
+- Prose hidden in tables, data lines, code blocks or drawings still counts
+
+## Use
+
+```
+uv sync
+echo "The build failed because the cache was cleared, so we need to rerun it." | uv run strata check -
+FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}
+```
+
+`check --detail` adds sentence diagrams, fixes and limits:
+
+```
+FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}
+
+line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cache was'. Use a new line, a bullet or an arrow.
+└ The build failed  (main)
+  └ because the cache was cleared  (advcl)
+  └ so we need to rerun it  (conj)
+
+limits {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
+defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
+```
+
+- `score` prints the full JSON.
+- `--ask` asks you, at most once an hour, if a reply near a limit was good. Your answer tunes the limits in `~/.agents/prose.json`, or in the file given by `--prefs`.
+
+Run with `--help` for options.
+
+## License
+
+MIT, except:
+- `src/strata/models/`: [UDPipe UD 2.5 English EWT model](http://hdl.handle.net/11234/1-3131) by ÚFAL, CC BY-NC-SA 4.0
+- `src/strata/common.txt`: built from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) and the [TFF Stack Overflow word counts](https://www.tensorflow.org/federated/api_docs/python/tff/simulation/datasets/stackoverflow/load_word_counts), CC BY-SA
