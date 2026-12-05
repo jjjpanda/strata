@@ -34,6 +34,8 @@ defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "line_id
 - `score` prints the full JSON.
 - `--ask` asks you, at most once an hour, if a reply near a limit was good. Your answer tunes the limits in `~/.agents/prose.json`, or in the file given by `--prefs`.
 
+![reply check popup](docs/popup.png)
+
 Run with `--help` for options.
 
 ## License
