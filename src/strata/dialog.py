@@ -36,7 +36,7 @@ def ask(markdown: str, prompt: str) -> bool | None:
 
     root = tk.Tk()
     choice: list[bool | None] = [None]
-    size = max(14, root.winfo_screenheight() // 60)
+    size = max(12, root.winfo_screenheight() // 72)
     family = font.nametofont("TkDefaultFont").actual("family")
     mono = font.nametofont("TkFixedFont").actual("family")
     fonts = {"body": font.Font(family=family, size=size), "bold": font.Font(family=family, size=size, weight="bold"),
