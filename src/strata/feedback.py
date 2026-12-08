@@ -46,7 +46,7 @@ def ask(reply: str, result: dict, prefs: Path) -> None:
     save(QUESTION, {"reply": reply, "prefs": str(prefs.resolve()), "values": values,
                     "limits": {rule: result["limits"][rule] for rule in values},
                     "defaults": {rule: result["defaults"][rule] for rule in values}})
-    detach: dict[str, Any] = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+    detach: dict[str, Any] = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                                else {"start_new_session": True})
     subprocess.Popen([sys.executable, "-I", "-m", "strata", "ask", str(QUESTION)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)

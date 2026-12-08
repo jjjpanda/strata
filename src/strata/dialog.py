@@ -1,6 +1,7 @@
 import re
 
 BG, FG, PANEL, ACCENT, MUTED = "#1e1e1e", "#d4d4d4", "#2a2a2a", "#4fc1ff", "#8a8a8a"
+TIMEOUT_MS = 5 * 60 * 1000
 INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
 
 
@@ -56,6 +57,8 @@ def ask(markdown: str, prompt: str) -> bool | None:
     for key, step in (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-minus>", -1)):
         root.bind(key, lambda _, s=step: zoom(s))
     root.bind("<Control-MouseWheel>", lambda e: zoom(1 if e.delta > 0 else -1))
+    root.bind("<Control-Button-4>", lambda _: zoom(1))
+    root.bind("<Control-Button-5>", lambda _: zoom(-1))
     zoom(0)
 
     text = tk.Text(root, wrap="word", bg=BG, fg=FG, insertbackground=FG, relief="flat", padx=20, pady=14,
@@ -83,5 +86,6 @@ def ask(markdown: str, prompt: str) -> bool | None:
                   font=fonts["body"]).pack(side="left", expand=True, fill="x", padx=6)
     label.pack(side="bottom", fill="x", pady=(8, 4))
     text.pack(fill="both", expand=True)
+    root.after(TIMEOUT_MS, lambda: answer(None))
     root.mainloop()
     return choice[0]
