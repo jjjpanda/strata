@@ -3,21 +3,11 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS
 from .text import blocks, lines, words
 from .tree import Parser, Token
 
 COMMON = set(Path(__file__).with_name("common.txt").read_text(encoding="utf-8").split())
-
-LIMITS = {
-    "reply_words": 150,
-    "hard_words": 0.06,
-    "sentence_words": 29,
-    "line_ideas": 2,
-    "idea_words": 7.0,
-    "gap": 22,
-    "block_words": 61,
-    "block_lines": 4,
-}
 
 
 def syllables(word: str) -> int:
@@ -29,7 +19,7 @@ def syllables(word: str) -> int:
 
 def hard(token: Token) -> bool:
     w = token.form
-    return (w.isalpha() and w[1:].islower() and token.upos != "PROPN" and syllables(w) >= 3
+    return (w.isalpha() and w[1:].islower() and token.upos != "PROPN" and syllables(w) >= HARD_SYLLABLES
             and w.lower() not in COMMON and token.lemma not in COMMON)
 
 
@@ -53,7 +43,7 @@ def score(markdown: str, limits: dict | None = None, parser: Parser | None = Non
     share = round(sum(difficult.values()) / len(tokens), 2) if tokens else 0
     flag("reply_words", None, len(every), "Cut the reply to what the user needs.")
     flag("hard_words", None, share,
-         f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(5))}.")
+         f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(HARD_EXAMPLES))}.")
 
     sentences, ideas = [], {}
     for (line, text), tree in zip(units, trees):

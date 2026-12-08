@@ -1,7 +1,8 @@
 import re
 
+from .constants import TIMEOUT_MS
+
 BG, FG, PANEL, ACCENT, MUTED = "#1e1e1e", "#d4d4d4", "#2a2a2a", "#4fc1ff", "#8a8a8a"
-TIMEOUT_MS = 5 * 60 * 1000
 INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
 
 

@@ -1,6 +1,8 @@
 import re
 from dataclasses import dataclass, field
 
+from .constants import CODE_LINE_SIGNS, CODE_LINE_WORDS, DRAWING_LETTERS
+
 FENCE = re.compile(r"^\s*(```|~~~)")
 ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
@@ -41,7 +43,7 @@ def clean(text: str) -> str:
 
 def drawing(line: str) -> bool:
     shown = [c for c in line if not c.isspace()]
-    return bool(shown) and sum(c.isalpha() for c in shown) < len(shown) / 2
+    return bool(shown) and sum(c.isalpha() for c in shown) < len(shown) * DRAWING_LETTERS
 
 
 def split(text: str) -> list[str]:
@@ -72,7 +74,7 @@ def lines(markdown: str) -> list[Line]:
             continue
         if fenced or drawing(line):
             line = SYMBOLS.sub(" ", line)
-            if len(words(line)) < 6 or len(SIGN.findall(line)) >= 2 or OPEN.search(line):
+            if len(words(line)) < CODE_LINE_WORDS or len(SIGN.findall(line)) >= CODE_LINE_SIGNS or OPEN.search(line):
                 line = ""
         if not line.strip():
             out.append(Line(number, "break", ""))
