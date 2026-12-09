@@ -7,13 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import dialog
-
-HOME = Path.home() / ".agents"
-PREFS = HOME / "prose.json"
-ASKED = HOME / "prose-asked.json"
-QUESTION = HOME / "prose-question.json"
-BAND = (0.85, 1.15)
-QUIET = 3600
+from .constants import ASKED, BAND, CLAMP, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
 
 
 def load(path: Path, default):
@@ -29,7 +23,7 @@ def save(path: Path, data) -> None:
 
 
 def near(value: float, limit: float, whole: bool) -> bool:
-    return 0 <= value - limit <= 1 if whole else BAND[0] <= value / limit <= BAND[1]
+    return 0 <= value - limit <= WHOLE_BAND if whole else BAND[0] <= value / limit <= BAND[1]
 
 
 def borderline(result: dict) -> dict:
@@ -60,11 +54,11 @@ def learn(prefs: dict, question: dict, good: bool) -> dict:
         if good and value > limit:
             prefs[rule] = value
         elif not good and value <= limit:
-            prefs[rule] = value - 1 if whole else round(value * 0.95, 2)
+            prefs[rule] = value - 1 if whole else round(value * SHRINK, 2)
         else:
             continue
         if default:
-            prefs[rule] = min(max(prefs[rule], default / 2), default * 2)
+            prefs[rule] = min(max(prefs[rule], default * CLAMP[0]), default * CLAMP[1])
         if whole:
             prefs[rule] = round(prefs[rule])
     return prefs
