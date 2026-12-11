@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>strata label</title>
+<style>
+  :root { --ink: #1d1f24; --soft: #6b7080; --line: #d8dbe2; --bg: #fafaf7; --pick: #2456b8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; }
+  header b { font-size: 18px; }
+  header span { color: var(--soft); }
+  header a { color: var(--pick); }
+  main { display: grid; grid-template-columns: repeat(3, 1fr); height: calc(100vh - 56px); }
+  section { overflow: auto; padding: 16px 20px; cursor: pointer; }
+  section + section { border-left: 1px solid var(--line); }
+  section:hover { background: #fff; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0 0 8px; }
+  pre { white-space: pre-wrap; font: 14px/1.6 ui-monospace, monospace; margin: 0; }
+  #empty { padding: 24px; }
+</style>
+</head>
+<body>
+<header><b>strata</b><span id="hint">Press 1, 2 or 3 for the easiest to read, s to skip.</span><a href="/">analyze</a></header>
+<main id="cols"></main>
+<script>
+let current = null;
+const esc = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+
+function show(triple) {
+  current = triple.replies ? triple : null;
+  if (!current) { cols.innerHTML = '<p id="empty">No triples. Run strata harvest first.</p>'; return; }
+  hint.textContent = `Held: ${current.axis}. Press 1, 2 or 3 for the easiest to read, s to skip.`;
+  cols.innerHTML = current.replies.map((r, i) =>
+    `<section data-i="${i}"><h2>${i + 1} · ${r.source}</h2><pre>${esc(r.text)}</pre></section>`).join("");
+  cols.querySelectorAll("section").forEach(s => s.onclick = () => choose(Number(s.dataset.i)));
+}
+
+async function next() {
+  show(await (await fetch("/triple")).json());
+}
+
+async function choose(i) {
+  if (!current) return;
+  const ids = current.replies.map(r => r.id);
+  const body = { axis: current.axis, ids, chosen: i === null ? null : ids[i] };
+  current = null;
+  await fetch("/pick", { method: "POST", body: JSON.stringify(body) });
+  next();
+}
+
+document.addEventListener("keydown", e => {
+  if (["1", "2", "3"].includes(e.key)) choose(Number(e.key) - 1);
+  if (e.key === "s") choose(null);
+});
+next();
+</script>
+</body>
+</html>

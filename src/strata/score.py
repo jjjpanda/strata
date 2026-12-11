@@ -6,6 +6,7 @@ from pathlib import Path
 from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS
 from .text import blocks, lines, words
 from .tree import Parser, Token
+from .weights import load as load_weights
 
 PAUSE = re.compile(r"[,;:()\u2013\u2014]|\s-\s")
 COMMON = set(Path(__file__).with_name("common.txt").read_text(encoding="utf-8").split())
@@ -82,7 +83,8 @@ def block_sizes(flag: Flags, parsed: list) -> None:
         flag("block_lines", block[0].number, len(block), f"Add a blank line or bullets inside {span}.")
 
 
-def score(markdown: str, limits: dict | None = None, parser: Parser | None = None) -> dict:
+def score(markdown: str, limits: dict | None = None, parser: Parser | None = None, weights: dict | None = None) -> dict:
+    weights = load_weights() if weights is None else weights
     limits = {key: int(value) if isinstance(LIMITS.get(key), int) and float(value).is_integer() else value
               for key, value in {**LIMITS, **(limits or {})}.items()}
     parsed = lines(markdown)
@@ -94,7 +96,7 @@ def score(markdown: str, limits: dict | None = None, parser: Parser | None = Non
     line_ideas(flag, group_ideas(units, trees), every)
     block_sizes(flag, parsed)
     flag.problems.sort(key=lambda p: -p["severity"])
-    return {"passed": not flag.problems, "loss": round(sum(p["severity"] - 1 for p in flag.problems), 3), "limits": limits, "defaults": LIMITS, "words": len(every),
+    return {"passed": not flag.problems, "loss": round(sum(weights.get(p["rule"], 1) * (p["severity"] - 1) for p in flag.problems), 3), "limits": limits, "defaults": LIMITS, "words": len(every),
             "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems}
 
 

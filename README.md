@@ -35,6 +35,9 @@ defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_
 - `score` prints the full JSON, with a `fixed` reshape when it fails.
 - `fix` puts each clause on its own nested bullet, so lines pass. `--write` edits the file.
 - `serve` opens a local page: paste text, see problems, the reshape and a Reed-Kellogg diagram of each sentence.
+- `harvest` scores final replies from local Claude Code, Codex and Antigravity transcripts into `~/.agents/strata-replies.jsonl`. `--limit N` scores N more.
+- `serve` then shows `/label`: three replies from one session, alike on one rule. Press 1, 2 or 3 for the easiest to read, s to skip.
+- `weights` fits rule weights from those picks into `~/.agents/strata-weights.json`. `loss` uses them.
 - `--ask` asks you, at most once an hour, if a reply near a limit was good. Your answer tunes the limits in `~/.agents/prose.json`, or in the file given by `--prefs`.
 
 ![reply check popup](docs/popup.png)

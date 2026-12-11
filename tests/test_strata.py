@@ -1,12 +1,17 @@
 import json
+import random
+import threading
+from http.server import HTTPServer
+from urllib.request import urlopen
 
 import pytest
 
-from strata import LIMITS, Parser, dialog, feedback, report, score
+from strata import LIMITS, Parser, constants, dialog, feedback, harvest, picks, report, score, weights
 from strata.cli import run
 from strata.shape import fix
 from strata.text import blocks, lines
-from strata.web import analyze
+from strata.weights import RULES, chances, features
+from strata.web import Labels, analyze, handler
 
 
 @pytest.fixture(scope="module")
@@ -18,6 +23,7 @@ def parser():
 def home(tmp_path, monkeypatch):
     for name in ("PREFS", "ASKED", "QUESTION", "ANSWERS"):
         monkeypatch.setattr(feedback, name, tmp_path / f"{name}.json")
+    monkeypatch.setattr(constants, "WEIGHTS", tmp_path / "weights.json")
     return tmp_path
 
 
@@ -266,3 +272,158 @@ def test_answers_are_kept_for_training(tmp_path, monkeypatch):
         feedback.answer(str(question))
     rows = [json.loads(line) for line in feedback.ANSWERS.read_text(encoding="utf-8").splitlines()]
     assert [(r["reply"], r["good"]) for r in rows] == [("Run it.", False)] * 2
+
+
+SAMPLE = "We moved the cache into the build step so the tests run faster and the logs stay small for every new branch."
+
+
+def write(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+
+def assistant(content, stop, sidechain=False, key="m1"):
+    return {"type": "assistant", "sessionId": "s1", "isSidechain": sidechain,
+            "message": {"id": key, "role": "assistant", "stop_reason": stop, "content": content}}
+
+
+def test_claude_keeps_final_text_only(tmp_path):
+    path = tmp_path / "s1.jsonl"
+    write(path, [{"type": "user", "message": {"role": "user", "content": "hi"}}, "", "{bad",
+                 assistant([{"type": "text", "text": "Let me look."}], "tool_use", key="m0"),
+                 assistant([{"type": "tool_use", "name": "Read"}], "tool_use", key="m0"),
+                 assistant([{"type": "thinking", "thinking": "hmm"}], "end_turn"),
+                 assistant([{"type": "text", "text": "First part."}], "end_turn"),
+                 assistant([{"type": "text", "text": "Second part."}], "end_turn"),
+                 assistant([{"type": "text", "text": "Side."}], "end_turn", True, "m2")])
+    assert harvest.claude(path) == [("s1", "First part.\n\nSecond part.")]
+
+
+def test_codex_keeps_final_answers(tmp_path):
+    path = tmp_path / "rollout.jsonl"
+    message = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}
+    write(path, [{"type": "session_meta", "payload": {"id": "c1"}},
+                 {"type": "response_item", "payload": {**message, "phase": "commentary"}},
+                 {"type": "response_item", "payload": {"type": "reasoning", "summary": []}},
+                 {"type": "response_item", "payload": {**message, "phase": "final_answer"}}])
+    assert harvest.codex(path) == [("c1", "Done.")]
+
+
+def test_antigravity_keeps_replies_without_tool_calls(tmp_path):
+    path = tmp_path / "a1" / ".system_generated" / "logs" / "transcript.jsonl"
+    write(path, [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "hi"},
+                 {"type": "PLANNER_RESPONSE", "content": "Looking.", "tool_calls": [{"name": "view_file"}]},
+                 {"type": "PLANNER_RESPONSE", "content": "All set.", "thinking": "ok"}])
+    assert harvest.antigravity(path) == [("a1", "All set.")]
+
+
+def transcripts(home):
+    project = home / ".claude" / "projects" / "p"
+    write(project / "s1.jsonl", [assistant([{"type": "text", "text": text}], "end_turn", key=text[:9])
+                                 for text in (SAMPLE, "Note: " + SAMPLE, "Too short to keep.")])
+    write(project / "s1" / "subagents" / "a.jsonl", [assistant([{"type": "text", "text": SAMPLE}], "end_turn")])
+    write(home / ".codex" / "sessions" / ".tmp" / "x.jsonl", [assistant([{"type": "text", "text": SAMPLE}], "end_turn")])
+    final = {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": SAMPLE}]}
+    write(home / ".codex" / "archived_sessions" / "r.jsonl", [{"type": "response_item", "payload": final}])
+    return home
+
+
+def test_replies_skip_short_subagent_and_tmp_text(tmp_path):
+    rows = list(harvest.replies(transcripts(tmp_path)))
+    assert [r["source"] for r in rows] == ["claude", "claude", "codex"]
+    assert rows[0]["session"] == "s1" and rows[2]["session"] == "r" and len({r["id"] for r in rows}) == 3
+
+
+def test_harvest_scores_resumes_and_limits(tmp_path, parser):
+    home, out = transcripts(tmp_path / "home"), tmp_path / "replies.jsonl"
+    assert harvest.harvest(home, out, 1, parser) == 1
+    assert harvest.harvest(home, out, None, parser) == 2
+    assert harvest.harvest(home, out, None, parser) == 0
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 3 and all(r["values"].keys() == LIMITS.keys() for r in rows)
+
+
+def reply(key, session="s", **values):
+    return {"id": key, "source": "claude", "session": session, "text": key, "values": {**dict.fromkeys(RULES, 1), **values}}
+
+
+def test_close_bins():
+    assert picks.close("line_ideas", [3, 3, 3]) and not picks.close("line_ideas", [3, 3, 4])
+    assert picks.close("idea_words", [10.0, 9.5, 9.1]) and not picks.close("idea_words", [10.0, 8.0, 9.5])
+
+
+def test_triples_share_a_session_and_hold_one_axis():
+    replies = [reply(f"a{n}", reply_words=100 + n, line_ideas=n % 2 + 2) for n in range(6)]
+    replies += [reply("b0", "other"), reply("b1", "other")]
+    for seed in range(20):
+        triple = picks.choose(replies, {}, set(), random.Random(seed))
+        rows, axis = triple["replies"], triple["axis"]
+        assert all(r["id"].startswith("a") for r in rows)
+        assert picks.close(axis, [r["values"][axis] for r in rows]) and picks.differ(axis, rows)
+
+
+def test_no_triple_without_three_in_a_session():
+    assert picks.choose([reply("a"), reply("b"), reply("c", "t")], {}, set()) is None
+    assert picks.choose([reply(k) for k in "abc"], {}, set()) is None
+
+
+def test_weights_pick_the_least_sure_triple():
+    sure = [reply(f"s{n}", "x", block_lines=10 * n) for n in range(3)]
+    unsure = [reply(f"u{n}", "y", gap=10 + n * 0.1) for n in range(3)]
+    first = picks.choose(sure + unsure, {"block_lines": 1.0}, set(), random.Random(0))
+    assert {r["id"][0] for r in first["replies"]} == {"u"}
+    shown = {frozenset(r["id"] for r in unsure)}
+    assert {r["id"][0] for r in picks.choose(sure + unsure, {"block_lines": 1.0}, shown)["replies"]} == {"s"}
+
+
+def test_pick_log(tmp_path):
+    log, rows = tmp_path / "picks.jsonl", {r["id"]: r for r in (reply("a", gap=3), reply("b"), reply("c"))}
+    picks.record(log, rows, {"axis": "gap", "ids": ["a", "b", "c"], "chosen": "b"})
+    picks.record(log, rows, {"axis": "gap", "ids": ["c", "b", "a"], "chosen": None})
+    saved = picks.history(log)
+    assert [(p["chosen"], p["axis"]) for p in saved] == [(1, "gap"), (None, "gap")]
+    assert saved[0]["values"][0]["gap"] == 3
+
+
+def synthetic(truth, count, rng):
+    out = []
+    for _ in range(count):
+        values = [{rule: rng.uniform(0, 2) * limit for rule, limit in LIMITS.items()} for _ in range(3)]
+        probs = chances([truth.get(rule, 1.0) for rule in RULES], [features(v) for v in values])
+        out.append({"ids": ["a", "b", "c"], "values": values, "chosen": rng.choices(range(3), probs)[0]})
+    return out
+
+
+def test_fit_recovers_order_of_known_weights():
+    fit = weights.fit(synthetic({"line_ideas": 4, "reply_words": 0, "gap": -2}, 300, random.Random(1)))
+    assert fit["line_ideas"] > fit["block_lines"] > fit["reply_words"] > fit["gap"]
+    assert fit["gap"] < 0 and fit["line_ideas"] > 2
+
+
+def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
+    log = tmp_path / "picks.jsonl"
+    write(log, synthetic({"line_ideas": 4}, 40, random.Random(2)))
+    assert run(["weights", "--picks", str(log), "--out", str(constants.WEIGHTS)]) == 0
+    assert json.loads(capsys.readouterr().out)["picks"] == 40
+    assert weights.load().keys() == LIMITS.keys()
+    weights.save({"line_ideas": 3})
+    bad = "Run the test, and if it fails, check the log."
+    assert score(bad, parser=parser)["loss"] == pytest.approx(3 * score(bad, parser=parser, weights={})["loss"])
+
+
+def test_label_routes(tmp_path, parser):
+    replies, log = tmp_path / "replies.jsonl", tmp_path / "picks.jsonl"
+    write(replies, [reply(f"a{n}", reply_words=100, gap=n) for n in range(3)])
+    server = HTTPServer(("127.0.0.1", 0), handler({}, parser, Labels(replies, log)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert b"Press 1, 2 or 3" in urlopen(f"{url}/label").read()
+        triple = json.loads(urlopen(f"{url}/triple").read())
+        ids = [r["id"] for r in triple["replies"]]
+        body = json.dumps({"axis": triple["axis"], "ids": ids, "chosen": ids[2]}).encode()
+        assert json.loads(urlopen(f"{url}/pick", body).read())["chosen"] == 2
+        assert json.loads(urlopen(f"{url}/triple").read()) == {}
+    finally:
+        server.shutdown()
+    assert picks.history(log)[0]["ids"] == ids

@@ -3,7 +3,9 @@ import json
 import sys
 from pathlib import Path
 
-from . import feedback
+from . import feedback, picks, weights
+from .constants import PICKS, REPLIES, WEIGHTS
+from .harvest import harvest
 from .score import LIMITS, report, score
 from .shape import fix
 from .web import serve
@@ -16,6 +18,12 @@ def build() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
     served.add_argument("--port", type=int, default=8765)
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
+    harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
+    harvested.add_argument("--limit", type=int, help="Score at most this many new replies")
+    harvested.add_argument("--out", type=Path, default=REPLIES)
+    fitted = commands.add_parser("weights", help="Fit rule weights from your picks")
+    fitted.add_argument("--picks", type=Path, default=PICKS)
+    fitted.add_argument("--out", type=Path, default=WEIGHTS)
     for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
@@ -33,6 +41,8 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "ask":
         feedback.answer(args.file)
         return 0
+    if args.command in ("harvest", "weights"):
+        return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
     if args.command == "serve":
         serve(args.port, prefs)
@@ -40,6 +50,18 @@ def run(argv: list[str] | None = None) -> int:
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}
     return fixed(args, reply, limits) if args.command == "fix" else checked(args, reply, limits)
+
+
+def learned(args) -> int:
+    if args.command == "harvest":
+        print(f"strata: {harvest(Path.home(), args.out, args.limit)} new replies in {args.out}")
+        return 0
+    chosen = [p for p in picks.history(args.picks) if p.get("chosen") is not None]
+    fit = weights.fit(chosen)
+    if chosen:
+        weights.save(fit, args.out)
+    print(json.dumps({"picks": len(chosen), "weights": fit}, indent=2))
+    return 0
 
 
 def checked(args, reply: str, limits: dict) -> int:
