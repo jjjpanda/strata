@@ -5,37 +5,68 @@ from pathlib import Path
 
 from . import feedback
 from .score import LIMITS, report, score
+from .shape import fix
+from .web import serve
 
 
-def run(argv: list[str] | None = None) -> int:
+def build() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strata", description="Score how hard a Markdown reply is to read.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("ask").add_argument("file", help="Question file saved by --ask")
-    for name in ("check", "score"):
+    served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
+    served.add_argument("--port", type=int, default=8765)
+    served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
+    for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
+        command.add_argument("--write", action="store_true", help="fix: rewrite the file in place")
         command.add_argument("--detail", action="store_true", help="Add sentence diagrams, fixes, limits and defaults")
         command.add_argument("--ask", action="store_true", help="Ask the user about a reply near a limit")
         command.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
         for key in LIMITS:
             command.add_argument(f"--{key.replace('_', '-')}", type=float, dest=key)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def run(argv: list[str] | None = None) -> int:
+    args = build().parse_args(argv)
     if args.command == "ask":
         feedback.answer(args.file)
         return 0
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
+    if args.command == "serve":
+        serve(args.port, prefs)
+        return 0
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
-    result = score(reply, {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}})
+    limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}
+    return fixed(args, reply, limits) if args.command == "fix" else checked(args, reply, limits)
+
+
+def checked(args, reply: str, limits: dict) -> int:
+    result = score(reply, limits)
     if args.ask:
         try:
             feedback.ask(reply, result, args.prefs)
         except Exception:
             pass
+    if args.command == "loss":
+        print(result["loss"])
+        return 0
     if args.command == "score":
-        print(json.dumps({**result, "report": report(result)}, ensure_ascii=False, indent=2))
+        shaped = {} if result["passed"] else {"fixed": fix(reply, limits)}
+        print(json.dumps({**result, "report": report(result), **shaped}, ensure_ascii=False, indent=2))
         return 0
     print(report(result, args.detail))
     return 0 if result["passed"] else 1
+
+
+def fixed(args, reply: str, limits: dict) -> int:
+    shaped = fix(reply, limits)
+    if args.write and args.file != "-":
+        Path(args.file).write_text(shaped, encoding="utf-8")
+    else:
+        print(shaped, end="")
+    return 0 if score(shaped, limits)["passed"] else 1
 
 
 def main() -> None:

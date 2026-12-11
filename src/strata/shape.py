@@ -1,0 +1,145 @@
+import re
+
+from .constants import SHAPE_MIN_WORDS, SHAPE_TIGHT_WORDS
+from .score import LIMITS, PAUSE
+from .text import (
+    ARROW,
+    CODE,
+    HEADING,
+    ITEM,
+    LINK,
+    QUOTE,
+    SENTENCE,
+    URL,
+    WIKI,
+    blocks,
+    lines,
+    words,
+)
+from .tree import Parser, Tree
+
+KEEP = re.compile("|".join(p.pattern for p in (CODE, LINK, WIKI, URL)))
+SLOT = re.compile(r"Ph(\d+)q")
+TIGHT = {"acl", "ccomp", "csubj", "xcomp"}
+
+
+def protect(text: str) -> tuple[str, list[str]]:
+    kept = []
+
+    def slot(match):
+        kept.append(match.group(0))
+        return f"Ph{len(kept) - 1}q"
+
+    return KEEP.sub(slot, text), kept
+
+
+def offsets(tree: Tree, sentence: str) -> list[int]:
+    out, at = [], 0
+    for token in tree.tokens:
+        found = sentence.find(token.form, at)
+        out.append(found if found >= 0 else at)
+        at = out[-1] + len(token.form) if found >= 0 else at
+    return out
+
+
+def tight(tree: Tree, clause: int) -> bool:
+    return tree.token(clause).rel in TIGHT and len(tree.span(clause)) < SHAPE_TIGHT_WORDS
+
+
+def group(tree: Tree, i: int):
+    clause = tree.owner[i]
+    while clause and tight(tree, clause):
+        clause = tree.parent(clause)
+    return ("hidden", clause) if tree.hidden.get(clause, clause) <= i < clause else clause
+
+
+def depth(tree: Tree, key) -> int:
+    if isinstance(key, tuple):
+        return depth(tree, key[1]) + 1
+    token = tree.token(key)
+    if token.head == 0:
+        return 0
+    return depth(tree, tree.parent(key)) + (token.rel != "conj")
+
+
+def pieces(tree: Tree, sentence: str) -> list[tuple[int, str]]:
+    starts, last = [], None
+    for i, at in enumerate(offsets(tree, sentence), 1):
+        if tree.token(i).rel == "punct":
+            continue
+        if group(tree, i) != last:
+            last = group(tree, i)
+            starts.append([depth(tree, last), at if starts else 0, False])
+        starts[-1][2] |= i in tree.clauses
+    cuts = [at for _, at, _ in starts[1:]] + [len(sentence)]
+    out = [[d, sentence[at:end].strip(), head] for (d, at, head), end in zip(starts, cuts)]
+    for n in range(len(out) - 1, -1, -1):
+        if len(out) > 1 and len(words(out[n][1])) < SHAPE_MIN_WORDS:
+            other = n + 1 if n + 1 < len(out) else n - 1
+            keep = out[n] if out[n][2] else out[other]
+            pair = (out[n][1], out[other][1]) if other > n else (out[other][1], out[n][1])
+            out[other] = [keep[0], " ".join(pair), keep[2]]
+            del out[n]
+    return [(d, text) for d, text, _ in out]
+
+
+def nest(rows: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    out, top = [], -1
+    for d, text in rows:
+        top = min(d, top + 1)
+        out.append((top, text))
+    return out
+
+
+def reflow(raw: str, trees: list[Tree], sentences: list[str], split: bool, kept: list[str]) -> list[str] | None:
+    lead = ITEM.match(raw)
+    indent = re.match(r"\s*", raw).group(0)
+    rows = [row for tree, s in zip(trees, sentences)
+            for row in (pieces(tree, s) if split and tree.count() > 1 else [(0, s.strip())])]
+    if lead:
+        rows = rows[:1] + [(d + 1, text) for d, text in rows[1:]]
+    rows = [(d, SLOT.sub(lambda m: kept[int(m.group(1))], text)) for d, text in nest(rows)]
+    if any(text.count("**") % 2 or text.count("`") % 2 for _, text in rows):
+        return None
+    out = [f"{indent}{'  ' * d}- {text}" for d, text in rows]
+    if lead:
+        out[0] = f"{lead.group(0)}{rows[0][1]}"
+    return out
+
+
+def editable(raw: str) -> bool:
+    return not (QUOTE.match(raw) or HEADING.match(raw) or ARROW.search(raw))
+
+
+def crowded(every: list, limits: dict) -> set[int]:
+    full = [b for b in blocks(every)
+            if sum(len(words(line.text)) for line in b) > limits["block_words"] or len(b) > limits["block_lines"]]
+    return {line.number for b in full for line in b}
+
+
+def work(every: list, raws: list[str]) -> dict:
+    out = {}
+    for line in every:
+        raw = raws[line.number - 1]
+        if line.plain and line.kind in ("prose", "item") and editable(raw):
+            body, kept = protect(ITEM.sub("", raw).strip())
+            out[line.number] = (raw, [s for s in SENTENCE.split(body) if words(s)], kept)
+    return out
+
+
+def needs_split(trees: list[Tree], sentences: list[str], limits: dict) -> bool:
+    breaths = (len(words(part)) for s in sentences for part in PAUSE.split(s))
+    return sum(t.count() for t in trees) > limits["line_ideas"] or max(breaths, default=0) > limits["breath_words"]
+
+
+def fix(markdown: str, limits: dict | None = None, parser: Parser | None = None) -> str:
+    limits = {**LIMITS, **(limits or {})}
+    raws, every = markdown.splitlines(), lines(markdown)
+    full, todo = crowded(every, limits), work(every, raws)
+    trees = iter((parser or Parser()).parse([s for _, sentences, _ in todo.values() for s in sentences]))
+    for number, (raw, sentences, kept) in todo.items():
+        shaped = [next(trees) for _ in sentences]
+        split = needs_split(shaped, sentences, limits)
+        if split or (number in full and (len(sentences) > 1 or not ITEM.match(raw))):
+            raws[number - 1] = "\n".join(reflow(raw, shaped, sentences, split, kept) or [raw])
+    return "\n".join(raws) + ("\n" if markdown.endswith("\n") else "")

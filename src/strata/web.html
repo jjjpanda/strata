@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>strata</title>
+<style>
+  :root { --ink: #1d1f24; --soft: #6b7080; --line: #d8dbe2; --bg: #fafaf7; --bad: #b4232c; --good: #1f7a4d;
+          --tag: #2456b8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; }
+  header b { font-size: 18px; }
+  header span { color: var(--soft); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 0; height: calc(100vh - 56px); }
+  section { overflow: auto; padding: 16px 24px; }
+  section + section { border-left: 1px solid var(--line); }
+  textarea { width: 100%; height: 100%; border: 0; resize: none; background: transparent;
+             font: 15px/1.6 ui-monospace, monospace; color: var(--ink); outline: none; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 20px 0 8px; }
+  h2:first-child { margin-top: 0; }
+  .verdict { font-weight: 600; }
+  .pass { color: var(--good); }
+  .fail { color: var(--bad); }
+  ul.problems { padding-left: 18px; margin: 0; }
+  ul.problems li { margin: 4px 0; }
+  ul.problems code { color: var(--soft); }
+  pre.shape { white-space: pre-wrap; background: #fff; border: 1px solid var(--line); border-radius: 6px;
+              padding: 12px 14px; font: 14px/1.7 ui-monospace, monospace; margin: 0; }
+  button { font: inherit; font-size: 13px; padding: 2px 10px; border: 1px solid var(--line);
+           background: #fff; border-radius: 4px; cursor: pointer; margin-left: 8px; }
+  figure { margin: 0 0 14px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-x: auto; }
+  figcaption { color: var(--soft); font-size: 13px; margin-bottom: 4px; }
+  svg text { font: 13px system-ui, sans-serif; fill: var(--ink); }
+  svg line, svg polyline { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .link { stroke: var(--soft); stroke-dasharray: 4 3; }
+  svg .tag { fill: var(--tag); font-style: italic; }
+</style>
+</head>
+<body>
+<header><b>strata</b><span>Paste text. See where it gets hard to read, a reshaped version, and a diagram of each sentence.</span></header>
+<main>
+  <section><textarea id="input" spellcheck="false" placeholder="Paste a reply here"></textarea></section>
+  <section id="out"></section>
+</main>
+<script>
+const CH = 7.4, SIN = 0.82, COS = 0.57, GAP = 30;
+const CORE = new Set(["compound", "flat", "fixed", "aux", "goeswith", "advmod:neg"]);
+const ROLE = new Set(["nsubj", "csubj", "obj", "cop", "mark", "cc", "punct", "expl"]);
+const CLAUSE = new Set(["advcl", "ccomp", "csubj", "acl", "parataxis", "xcomp"]);
+const esc = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const W = s => s.length * CH;
+
+function build(tokens) {
+  const kids = tokens.map(() => []);
+  tokens.forEach((t, i) => t.head && kids[t.head - 1].push(i));
+  const rel = i => tokens[i].rel;
+  const clause = i => !tokens[i].head || CLAUSE.has(rel(i)) || (rel(i) === "conj" && ["VERB", "AUX"].includes(tokens[i].upos));
+  const words = i => [i, ...kids[i].filter(k => !clause(k) && rel(k) !== "punct").flatMap(k => words(k))].sort((a, b) => a - b);
+  const text = ids => ids.map(i => tokens[i].form).join(" ");
+  return { tokens, kids, rel, clause, words, text, pos: {} };
+}
+
+function slant(x, y, label, len) {
+  const ex = x + len * COS, ey = y + len * SIN;
+  return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}"/>` +
+    `<text transform="translate(${x + 6},${y + 4}) rotate(55)">${esc(label)}</text>`;
+}
+
+function hang(T, m) {
+  const cs = T.kids[m].find(k => T.rel(k) === "case");
+  if (cs === undefined) {
+    const label = T.text(T.words(m)), len = W(label) + 14;
+    return { w: len * COS + 10, h: len * SIN, draw: (x, y) => slant(x, y, label, len) };
+  }
+  const label = T.tokens[cs].form, len = Math.max(W(label) + 14, 34);
+  const s = seg(T, m, new Set(["case"]));
+  return { w: len * COS + s.w, h: len * SIN + s.h, draw: (x, y) => slant(x, y, label, len) + s.draw(x + len * COS, y + len * SIN) };
+}
+
+function seg(T, i, skip) {
+  const own = [i, ...T.kids[i].filter(k => CORE.has(T.rel(k)) || T.tokens[k].form === "not")].sort((a, b) => a - b);
+  const label = T.text(own);
+  const hangs = T.kids[i].filter(k => !own.includes(k) && !skip.has(T.rel(k)) && !T.clause(k)).map(k => hang(T, k));
+  const w = Math.max(W(label) + 20, hangs.reduce((s, g) => s + g.w, 12));
+  const h = Math.max(0, ...hangs.map(g => g.h));
+  return { w, h, draw(x, y) {
+    T.pos[i] = [x + w / 2, y];
+    let out = `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y}"/><text x="${x + 8}" y="${y - 5}">${esc(label)}</text>`;
+    let cx = x + 10;
+    for (const g of hangs) { out += g.draw(cx, y); cx += g.w; }
+    return out;
+  } };
+}
+
+function parts(T, c) {
+  const role = r => T.kids[c].find(k => T.rel(k) === r && !T.clause(k));
+  const subj = role("nsubj"), obj = role("obj"), cop = role("cop");
+  const skip = new Set([...ROLE, "conj"]);
+  const out = [];
+  if (subj !== undefined) out.push({ s: seg(T, subj, new Set()), mark: "subject" });
+  if (cop !== undefined) {
+    out.push({ s: seg(T, cop, new Set()), mark: "verb" });
+    out.push({ s: seg(T, c, skip), mark: "complement" });
+  } else out.push({ s: seg(T, c, skip), mark: "verb" });
+  if (obj !== undefined) out.push({ s: seg(T, obj, new Set()), mark: "object" });
+  return out;
+}
+
+function divider(kind, x, y) {
+  if (kind === "subject") return `<line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y + 10}"/>`;
+  if (kind === "object") return `<line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y}"/>`;
+  if (kind === "complement") return `<line x1="${x - 7}" y1="${y - 14}" x2="${x}" y2="${y}"/>`;
+  return "";
+}
+
+function row(T, c, y) {
+  const ps = parts(T, c);
+  let x = 12, out = "";
+  ps.forEach((p, n) => {
+    if (n) out += divider(ps[n - 1].mark === "subject" ? "subject" : p.mark, x, y);
+    out += p.s.draw(x, y);
+    x += p.s.w;
+  });
+  return { svg: out, w: x + 12, h: Math.max(0, ...ps.map(p => p.s.h)) };
+}
+
+function clauses(T) {
+  const order = [];
+  const walk = c => { order.push(c); T.kids[c].filter(k => T.clause(k)).forEach(walk); };
+  T.tokens.forEach((t, i) => !t.head && walk(i));
+  return order;
+}
+
+function link(T, c) {
+  const from = T.pos[T.tokens[c].head - 1], to = T.pos[c];
+  if (!from || !to) return "";
+  const tag = T.kids[c].filter(k => ["mark", "cc"].includes(T.rel(k))).map(k => T.tokens[k].form).join(" ");
+  return `<line class="link" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}"/>` +
+    `<text class="tag" x="${(from[0] + to[0]) / 2 + 6}" y="${(from[1] + to[1]) / 2}">${esc(tag)}</text>`;
+}
+
+function diagram(tokens) {
+  const T = build(tokens);
+  let y = 30, w = 0, svg = "";
+  const order = clauses(T);
+  for (const c of order) {
+    const r = row(T, c, y);
+    svg += r.svg; w = Math.max(w, r.w); y += r.h + GAP + 16;
+  }
+  svg += order.filter(c => T.tokens[c].head).map(c => link(T, c)).join("");
+  return `<svg width="${w}" height="${y - 10}">${svg}</svg>`;
+}
+
+function problems(result) {
+  if (!result.problems.length) return "<p>No problems.</p>";
+  return "<ul class=problems>" + result.problems.map(p =>
+    `<li><b>${p.line === null ? "reply" : "line " + p.line}</b> ${p.rule} <code>${p.value}/${p.limit}</code> ${esc(p.fix)}</li>`).join("") + "</ul>";
+}
+
+function show(result) {
+  const verdict = ok => `<span class="verdict ${ok ? "pass" : "fail"}">${ok ? "PASS" : "FAIL"}</span>`;
+  const figures = result.sentences.map(s =>
+    `<figure><figcaption>line ${s.line} · ${s.words} words · ${s.clauses} clauses</figcaption>${diagram(s.tokens)}</figure>`).join("");
+  out.innerHTML = `<h2>Check</h2>${verdict(result.passed)} ${result.words} words${problems(result)}` +
+    `<h2>Reshaped ${verdict(result.fixed_passed)}<button id=copy>Copy</button></h2><pre class=shape>${esc(result.fixed)}</pre>` +
+    `<h2>Sentence diagrams</h2>${figures}`;
+  copy.onclick = () => navigator.clipboard.writeText(result.fixed);
+}
+
+let timer;
+input.addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = setTimeout(async () => show(await (await fetch("/", { method: "POST", body: input.value })).json()), 300);
+});
+</script>
+</body>
+</html>

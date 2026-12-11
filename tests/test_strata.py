@@ -4,7 +4,9 @@ import pytest
 
 from strata import LIMITS, Parser, dialog, feedback, report, score
 from strata.cli import run
+from strata.shape import fix
 from strata.text import blocks, lines
+from strata.web import analyze
 
 
 @pytest.fixture(scope="module")
@@ -14,7 +16,7 @@ def parser():
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    for name in ("PREFS", "ASKED", "QUESTION"):
+    for name in ("PREFS", "ASKED", "QUESTION", "ANSWERS"):
         monkeypatch.setattr(feedback, name, tmp_path / f"{name}.json")
     return tmp_path
 
@@ -46,20 +48,20 @@ def test_wordy_ideas_fail(parser):
 
 def test_code_and_drawings_are_breaks():
     parsed = lines("```\nx = 1\n```\n+--+--+\n- item `code` [link](http://x.y)")
-    assert [l.kind for l in parsed] == ["break"] * 4 + ["item"]
+    assert [line.kind for line in parsed] == ["break"] * 4 + ["item"]
     assert parsed[-1].text == "item code link"
     code = "```\nresult = run(args, timeout=30)\nfor name in sorted(names): print(name)\nuser.profile.update(name, email, phone, city, zip)\n```"
-    assert all(l.kind == "break" for l in lines(code))
+    assert all(line.kind == "break" for line in lines(code))
 
 
 def test_wikilinks_and_data_lines():
     assert lines("[[2026-11-20|lent]] it to [[Sam]]")[0].text == "lent it to Sam"
-    assert [l.kind for l in lines('{"a": 1}\n[{"b": 2}]\n[x] done')] == ["cell", "cell", "prose"]
+    assert [line.kind for line in lines('{"a": 1}\n[{"b": 2}]\n[x] done')] == ["cell", "cell", "prose"]
 
 
 def test_table_cells_are_scored(parser):
     parsed = lines("| rule | limit |\n|---|---|\n| gap | 22 |")
-    assert [l.sentences for l in parsed] == [["rule", "limit"], [], ["gap", "22"]]
+    assert [line.sentences for line in parsed] == [["rule", "limit"], [], ["gap", "22"]]
     assert score("| step | result |\n|---|---|\n| build | it failed, so we rerun it |", parser=parser)["passed"]
 
 
@@ -122,7 +124,7 @@ def test_check_exit_codes(tmp_path, capsys):
     assert out["values"]["line_ideas"] == 3 and "line_ideas" in out["report"]
     assert run(["score", str(good)]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys()
+    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys() and "fixed" not in out
 
 
 def test_empty_reply_has_every_value():
@@ -201,3 +203,66 @@ def test_whole_limits_show_as_int(parser):
 def test_bad_lowers_a_whole_limit_by_one():
     question = {"values": {"i": 4}, "limits": {"i": 4}, "defaults": {"i": 3}}
     assert feedback.learn({}, question, False) == {"i": 3}
+
+
+def test_long_breath_fails(parser):
+    assert "breath_words" in rules(score("We rerun the whole build on the main machine every night so that the team sees the result in the morning", parser=parser))
+    assert "breath_words" not in rules(score("We rerun the build every night, so the team sees it at nine.", parser=parser))
+
+
+def test_fix_nests_clauses_and_passes(parser):
+    shaped = fix("Run the test, and if it fails, check the log.\n\n```\nkeep, and if so, this\n```", parser=parser)
+    assert shaped.splitlines()[:3] == ["- Run the test,", "  - and if it fails,", "- check the log."]
+    assert shaped.endswith("```\nkeep, and if so, this\n```")
+    assert score(shaped, parser=parser)["passed"]
+
+
+def test_fix_keeps_code_links_and_items(parser):
+    shaped = fix("- I think `make` broke, so we wait until [the build](http://x.y) is green.\n- ok", parser=parser)
+    assert shaped.splitlines()[0] == "- I think `make` broke,"
+    assert "[the build](http://x.y)" in shaped and shaped.endswith("\n- ok")
+    assert all(line.startswith(("- ", "  ")) for line in shaped.splitlines())
+
+
+def test_fix_leaves_good_text_alone(parser):
+    good = "# Plan\n\nRun the test.\n> quoted, and if so, kept as is."
+    assert fix(good, parser=parser) == good
+
+
+def test_fix_command_writes(tmp_path):
+    reply = tmp_path / "reply.md"
+    reply.write_text("Run the test, and if it fails, check the log.\n", encoding="utf-8")
+    assert run(["fix", str(reply), "--write"]) == 0
+    assert reply.read_text(encoding="utf-8").startswith("- Run the test,\n")
+
+
+def test_score_command_offers_the_fix(tmp_path, capsys):
+    bad = tmp_path / "bad.md"
+    bad.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
+    run(["score", str(bad)])
+    assert json.loads(capsys.readouterr().out)["fixed"].startswith("- Run the test,\n")
+
+
+def test_page_analysis_has_trees_and_fix(parser):
+    result = analyze("Run the test, and if it fails, check the log.", {}, parser)
+    assert [t["form"] for t in result["sentences"][0]["tokens"]][:2] == ["Run", "the"]
+    assert result["fixed_passed"] and not result["passed"]
+
+
+def test_loss_is_zero_when_passing_and_grows_with_excess(parser, tmp_path, capsys):
+    assert score("Run the test.", parser=parser)["loss"] == 0
+    one, two = (score("Run the test, and if it fails, check the log.", {"line_ideas": n}, parser)["loss"] for n in (2, 1))
+    assert 0 < one < two
+    reply = tmp_path / "reply.md"
+    reply.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
+    assert run(["loss", str(reply)]) == 0 and float(capsys.readouterr().out) == one
+
+
+def test_answers_are_kept_for_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(dialog, "ask", lambda reply, text: False)
+    question = tmp_path / "q.json"
+    for _ in range(2):
+        feedback.save(question, {"reply": "Run it.", "values": {"i": 3}, "limits": {"i": 2}, "prefs": str(tmp_path / "p.json")})
+        feedback.answer(str(question))
+    rows = [json.loads(line) for line in feedback.ANSWERS.read_text(encoding="utf-8").splitlines()]
+    assert [(r["reply"], r["good"]) for r in rows] == [("Run it.", False)] * 2

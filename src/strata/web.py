@@ -1,0 +1,47 @@
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from .score import report, score
+from .shape import fix
+from .tree import Parser
+
+PAGE = Path(__file__).with_name("web.html")
+
+
+def analyze(text: str, limits: dict, parser: Parser) -> dict:
+    result = score(text, limits, parser)
+    trees = parser.parse([s["text"] for s in result["sentences"]])
+    for sentence, tree in zip(result["sentences"], trees):
+        sentence["tokens"] = [{"form": t.form, "head": t.head, "rel": t.rel, "upos": t.upos} for t in tree.tokens]
+    fixed = fix(text, limits, parser)
+    return {**result, "report": report(result, True), "fixed": fixed,
+            "fixed_passed": score(fixed, limits, parser)["passed"]}
+
+
+def handler(limits: dict, parser: Parser):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send(PAGE.read_bytes(), "text/html; charset=utf-8")
+
+        def do_POST(self):
+            text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
+            self.send(json.dumps(analyze(text, limits, parser)).encode("utf-8"), "application/json")
+
+        def send(self, body: bytes, kind: str):
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    return Handler
+
+
+def serve(port: int, limits: dict) -> None:
+    server = HTTPServer(("127.0.0.1", port), handler(limits, Parser()))
+    print(f"strata: http://127.0.0.1:{port}", flush=True)
+    server.serve_forever()
