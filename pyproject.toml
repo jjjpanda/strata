@@ -17,7 +17,7 @@ requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
 [project.optional-dependencies]
-train = ["torch", "transformers", "trl", "peft", "datasets", "sentence-transformers", "accelerate",
+train = ["torch", "transformers", "trl", "peft", "datasets", "sentence-transformers", "accelerate", "flash-linear-attention",
          "triton-windows; sys_platform == 'win32'"]
 
 [tool.uv.sources]
