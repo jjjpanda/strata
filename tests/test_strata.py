@@ -431,3 +431,34 @@ def test_label_routes(tmp_path, parser):
     finally:
         server.shutdown()
     assert picks.history(log)[0]["ids"] == ids
+
+
+def test_train_reward_prefers_short_lines_that_keep_meaning(parser):
+    from strata import train
+    wall = "We rerun the whole build on the main machine every night so that the team sees the result in the morning."
+    tidy = "We rerun the build every night.\nThe team sees the result in the morning."
+    assert train.reward(tidy, 0.9, parser, {}) > train.reward(wall, 0.9, parser, {})
+    assert train.reward(tidy, 0.3, parser, {}) < train.reward(wall, 0.9, parser, {})
+
+
+def test_train_meaning_matches_each_original_chunk():
+    from strata import train
+    vectors = {"a": [1.0, 0.0], "b": [0.0, 1.0], " ": [0.0, 0.0]}
+
+    def embed(texts):
+        import numpy
+        return numpy.array([vectors[t] for t in texts])
+    assert train.kept(embed, "a\n\nb", "b\n\na") == 1
+    assert train.kept(embed, "a\n\nb", "a") == 0.5
+
+
+def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path):
+    from strata import train
+    sessions = [f"s{n}" for n in range(200)]
+    rows = [{"session": s, "text": "x", "values": {"line_ideas": 9}} for s in sessions]
+    rows.append({"session": "s0", "text": "ok", "values": {"line_ideas": 1}})
+    path = tmp_path / "replies.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    fit, held = train.failing(path), train.failing(path, held=True)
+    assert len(fit) + len(held) == 200 and 0 < len(held) < 60
+    assert train.examples(fit)[0]["original"] == "x"

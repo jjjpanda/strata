@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from . import feedback, picks, weights
-from .constants import PICKS, REPLIES, WEIGHTS
+from .constants import MODELS, PICKS, REPLIES, REWRITER, TRAIN_STEPS, WEIGHTS
 from .harvest import harvest
 from .score import LIMITS, report, score
 from .shape import fix
@@ -24,6 +24,10 @@ def build() -> argparse.ArgumentParser:
     fitted = commands.add_parser("weights", help="Fit rule weights from your picks")
     fitted.add_argument("--picks", type=Path, default=PICKS)
     fitted.add_argument("--out", type=Path, default=WEIGHTS)
+    trained = commands.add_parser("train", help="Train a rewriter on failing replies, with loss as the reward")
+    trained.add_argument("--replies", type=Path, default=REPLIES)
+    trained.add_argument("--models", type=Path, default=MODELS, help="Folder with the base model and embedder")
+    trained.add_argument("--steps", type=int, default=TRAIN_STEPS)
     for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
@@ -40,6 +44,10 @@ def run(argv: list[str] | None = None) -> int:
     args = build().parse_args(argv)
     if args.command == "ask":
         feedback.answer(args.file)
+        return 0
+    if args.command == "train":
+        from .train import train
+        print(f"strata: adapter saved in {train(args.replies, args.models, args.models / REWRITER, args.steps)}")
         return 0
     if args.command in ("harvest", "weights"):
         return learned(args)

@@ -40,3 +40,16 @@ FIT_STEPS = 2000
 FIT_RATE = 0.1
 FIT_PULL = 0.01
 LOSS_BELOW = 0.1
+MODELS = HOME / "models"
+BASE_MODEL = "Qwen3.5-2B"
+EMBEDDER = "all-MiniLM-L6-v2"
+REWRITER = "strata-rewriter"
+HELD_OUT = 10
+TRAIN_MAX_WORDS = 400
+TRAIN_STEPS = 300
+MEANING_FLOOR = 0.8
+MEANING_PENALTY = 20
+LORA = {"r": 16, "lora_alpha": 32, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
+TRAIN_ARGS = {"num_generations": 4, "per_device_train_batch_size": 4, "gradient_accumulation_steps": 2,
+              "max_completion_length": 768, "learning_rate": 1e-5, "bf16": True, "logging_steps": 5,
+              "save_steps": 50, "chat_template_kwargs": {"enable_thinking": False}, "report_to": "none"}
