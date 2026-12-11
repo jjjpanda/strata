@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <title>strata label</title>
 <style>
-  :root { --ink: #1d1f24; --soft: #6b7080; --line: #d8dbe2; --bg: #fafaf7; --pick: #2456b8; }
+  :root { color-scheme: dark; --ink: #e4e6eb; --soft: #9298a6; --line: #30343c; --bg: #16181d; --hover: #1e2128;
+          --code: #22252c; --pick: #7aa2f7; }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
   header { padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; }
@@ -14,11 +15,21 @@
   main { display: grid; grid-template-columns: repeat(3, 1fr); height: calc(100vh - 56px); }
   section { overflow: auto; padding: 16px 20px; cursor: pointer; }
   section + section { border-left: 1px solid var(--line); }
-  section:hover { background: #fff; }
+  section:hover { background: var(--hover); }
   h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0 0 8px; }
-  pre { white-space: pre-wrap; font: 14px/1.6 ui-monospace, monospace; margin: 0; }
+  .md { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+  .md > :first-child { margin-top: 0; }
+  .md a { color: var(--pick); }
+  .md code { font: 13px ui-monospace, monospace; background: var(--code); padding: 1px 4px; border-radius: 3px; }
+  .md pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
+  .md pre code { padding: 0; }
+  .md table { border-collapse: collapse; }
+  .md th, .md td { border: 1px solid var(--line); padding: 3px 8px; }
+  .md blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--soft); }
   #empty { padding: 24px; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
 </head>
 <body>
 <header><b>strata</b><span id="hint">Press 1, 2 or 3 for the easiest to read, s to skip.</span><a href="/">analyze</a></header>
@@ -26,13 +37,14 @@
 <script>
 let current = null;
 const esc = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const render = s => window.marked && window.DOMPurify ? DOMPurify.sanitize(marked.parse(s)) : `<pre>${esc(s)}</pre>`;
 
 function show(triple) {
   current = triple.replies ? triple : null;
   if (!current) { cols.innerHTML = '<p id="empty">No triples. Run strata harvest first.</p>'; return; }
   hint.textContent = `Held: ${current.axis}. Press 1, 2 or 3 for the easiest to read, s to skip.`;
   cols.innerHTML = current.replies.map((r, i) =>
-    `<section data-i="${i}"><h2>${i + 1} · ${r.source}</h2><pre>${esc(r.text)}</pre></section>`).join("");
+    `<section data-i="${i}"><h2>${i + 1} · ${r.source}</h2><div class="md">${render(r.text)}</div></section>`).join("");
   cols.querySelectorAll("section").forEach(s => s.onclick = () => choose(Number(s.dataset.i)));
 }
 
