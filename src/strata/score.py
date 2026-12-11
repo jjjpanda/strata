@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS
+from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS, LOSS_BELOW
 from .text import blocks, lines, words
 from .tree import Parser, Token
 from .weights import load as load_weights
@@ -83,6 +83,12 @@ def block_sizes(flag: Flags, parsed: list) -> None:
         flag("block_lines", block[0].number, len(block), f"Add a blank line or bullets inside {span}.")
 
 
+def loss(flag: Flags, weights: dict) -> float:
+    excess = sum(weights.get(p["rule"], 1) * (p["severity"] - 1) for p in flag.problems)
+    below = sum(weights.get(rule, 1) * min(value / flag.limits[rule], 1) for rule, value in flag.values.items())
+    return round(excess + LOSS_BELOW * below, 3)
+
+
 def score(markdown: str, limits: dict | None = None, parser: Parser | None = None, weights: dict | None = None) -> dict:
     weights = load_weights() if weights is None else weights
     limits = {key: int(value) if isinstance(LIMITS.get(key), int) and float(value).is_integer() else value
@@ -96,7 +102,7 @@ def score(markdown: str, limits: dict | None = None, parser: Parser | None = Non
     line_ideas(flag, group_ideas(units, trees), every)
     block_sizes(flag, parsed)
     flag.problems.sort(key=lambda p: -p["severity"])
-    return {"passed": not flag.problems, "loss": round(sum(weights.get(p["rule"], 1) * (p["severity"] - 1) for p in flag.problems), 3), "limits": limits, "defaults": LIMITS, "words": len(every),
+    return {"passed": not flag.problems, "loss": loss(flag, weights), "limits": limits, "defaults": LIMITS, "words": len(every),
             "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems}
 
 

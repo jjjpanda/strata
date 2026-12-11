@@ -99,7 +99,7 @@ def blocks(parsed: list[Line]) -> list[list[Line]]:
     for line in parsed:
         if line.kind in ("break", "heading", "cell"):
             current = None
-        elif line.kind == "item" or current is None:
+        elif current is None:
             current = [line]
             out.append(current)
         else:

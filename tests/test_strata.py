@@ -96,10 +96,11 @@ def test_list_items_link_to_the_item_before(parser):
 def test_wall_of_text_fails(parser):
     wall = "\n".join(["The hook reads the reply and checks each line."] * 6)
     assert {"block_words", "block_lines"} <= rules(score(wall, {"block_words": 50}, parser))
+    assert "block_lines" in rules(score("\n".join(f"- Step {n} is done." for n in range(6)), parser=parser))
 
 
-def test_items_are_their_own_blocks():
-    assert [len(b) for b in blocks(lines("- one\n- two\n  more\n\npara"))] == [1, 2, 1]
+def test_a_list_is_one_block():
+    assert [len(b) for b in blocks(lines("- one\n- two\n  more\n\npara"))] == [3, 1]
 
 
 def test_hard_words_are_named(parser):
@@ -255,8 +256,9 @@ def test_page_analysis_has_trees_and_fix(parser):
     assert result["fixed_passed"] and not result["passed"]
 
 
-def test_loss_is_zero_when_passing_and_grows_with_excess(parser, tmp_path, capsys):
-    assert score("Run the test.", parser=parser)["loss"] == 0
+def test_loss_keeps_falling_below_the_limits_and_grows_with_excess(parser, tmp_path, capsys):
+    short, longer = (score(text, parser=parser) for text in ("Run the test.", "Run the test on the build box."))
+    assert short["passed"] and longer["passed"] and 0 < short["loss"] < longer["loss"] < 1
     one, two = (score("Run the test, and if it fails, check the log.", {"line_ideas": n}, parser)["loss"] for n in (2, 1))
     assert 0 < one < two
     reply = tmp_path / "reply.md"
@@ -408,7 +410,9 @@ def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
     assert weights.load().keys() == LIMITS.keys()
     weights.save({"line_ideas": 3})
     bad = "Run the test, and if it fails, check the log."
-    assert score(bad, parser=parser)["loss"] == pytest.approx(3 * score(bad, parser=parser, weights={})["loss"])
+    heavy, plain = score(bad, parser=parser), score(bad, parser=parser, weights={})
+    excess = sum(p["severity"] - 1 for p in plain["problems"] if p["rule"] == "line_ideas")
+    assert heavy["loss"] - plain["loss"] == pytest.approx(2 * (excess + constants.LOSS_BELOW), abs=0.01)
 
 
 def test_label_routes(tmp_path, parser):
