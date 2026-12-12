@@ -28,6 +28,10 @@ def build() -> argparse.ArgumentParser:
     trained.add_argument("--replies", type=Path, default=REPLIES)
     trained.add_argument("--models", type=Path, default=MODELS, help="Folder with the base model and embedder")
     trained.add_argument("--steps", type=int, default=TRAIN_STEPS)
+    rewritten = commands.add_parser("rewrite", help="Rewrite a file with the trained rewriter")
+    rewritten.add_argument("file")
+    rewritten.add_argument("--models", type=Path, default=MODELS)
+    rewritten.add_argument("--base", action="store_true", help="Use the base model without the adapter")
     for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
@@ -48,6 +52,11 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "train":
         from .train import train
         print(f"strata: adapter saved in {train(args.replies, args.models, args.models / REWRITER, args.steps)}")
+        return 0
+    if args.command == "rewrite":
+        from .train import rewrite
+        text = Path(args.file).read_text(encoding="utf-8")
+        print(rewrite(text, args.models, None if args.base else args.models / REWRITER))
         return 0
     if args.command in ("harvest", "weights"):
         return learned(args)

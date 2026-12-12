@@ -59,7 +59,7 @@ def train(replies: Path, models: Path, out: Path, steps: int) -> Path:
     from datasets import Dataset
     from peft import LoraConfig
     from sentence_transformers import SentenceTransformer
-    from transformers import AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoTokenizer
     from trl import GRPOConfig, GRPOTrainer
 
     embedder = SentenceTransformer(str(models / EMBEDDER), device="cpu")
@@ -69,10 +69,26 @@ def train(replies: Path, models: Path, out: Path, steps: int) -> Path:
 
     config = GRPOConfig(output_dir=str(out), max_steps=steps, **TRAIN_ARGS)
     base = str(models / BASE_MODEL)
-    trainer = GRPOTrainer(model=base, args=config, processing_class=AutoTokenizer.from_pretrained(base),
+    model = AutoModelForCausalLM.from_pretrained(base, dtype="bfloat16")
+    trainer = GRPOTrainer(model=model, args=config, processing_class=AutoTokenizer.from_pretrained(base),
                           reward_funcs=rewards(embed, Parser(), load_weights()),
                           train_dataset=Dataset.from_list(examples(failing(replies))),
                           peft_config=LoraConfig(**LORA))
     trainer.train()
     trainer.save_model(str(out))
     return out
+
+
+def rewrite(text: str, models: Path, adapter: Path | None) -> str:
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    base = str(models / BASE_MODEL)
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    model = AutoModelForCausalLM.from_pretrained(base, dtype="bfloat16", device_map="cuda")
+    model = PeftModel.from_pretrained(model, str(adapter)) if adapter else model
+    prompt = tokenizer.apply_chat_template(examples([{"text": text}])[0]["prompt"], add_generation_prompt=True,
+                                           tokenize=False, **TRAIN_ARGS["chat_template_kwargs"])
+    ids = tokenizer(prompt, return_tensors="pt").to(model.device)
+    out = model.generate(**ids, max_new_tokens=TRAIN_ARGS["max_completion_length"], do_sample=False)
+    return tokenizer.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True).strip()
