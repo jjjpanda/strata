@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import dialog
-from .constants import ASKED, BAND, CLAMP, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
+from .constants import ANSWERS, ASKED, BAND, CLAMP, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
 
 
 def load(path: Path, default):
@@ -64,6 +64,12 @@ def learn(prefs: dict, question: dict, good: bool) -> dict:
     return prefs
 
 
+def keep(reply: str, good: bool) -> None:
+    ANSWERS.parent.mkdir(parents=True, exist_ok=True)
+    with ANSWERS.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"reply": reply, "good": good, "time": time.time()}) + "\n")
+
+
 def answer(path: str) -> None:
     question = load(Path(path), None)
     Path(path).unlink(missing_ok=True)
@@ -72,5 +78,6 @@ def answer(path: str) -> None:
     near = ", ".join(f"{rule} {value}/{question['limits'][rule]}" for rule, value in question["values"].items())
     good = dialog.ask(question["reply"], f"Near the limit: {near}\nWas this reply good?")
     if good is not None:
+        keep(question["reply"], good)
         prefs = Path(question.get("prefs", PREFS))
         save(prefs, learn(load(prefs, {}), question, good))

@@ -1,10 +1,17 @@
 import json
+import random
+import threading
+from http.server import HTTPServer
+from urllib.request import urlopen
 
 import pytest
 
-from strata import LIMITS, Parser, dialog, feedback, report, score
+from strata import LIMITS, Parser, constants, dialog, feedback, harvest, picks, report, score, weights
 from strata.cli import run
+from strata.shape import fix
 from strata.text import blocks, lines
+from strata.weights import RULES, chances, features
+from strata.web import Labels, analyze, handler
 
 
 @pytest.fixture(scope="module")
@@ -14,8 +21,9 @@ def parser():
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    for name in ("PREFS", "ASKED", "QUESTION"):
+    for name in ("PREFS", "ASKED", "QUESTION", "ANSWERS"):
         monkeypatch.setattr(feedback, name, tmp_path / f"{name}.json")
+    monkeypatch.setattr(constants, "WEIGHTS", tmp_path / "weights.json")
     return tmp_path
 
 
@@ -46,20 +54,20 @@ def test_wordy_ideas_fail(parser):
 
 def test_code_and_drawings_are_breaks():
     parsed = lines("```\nx = 1\n```\n+--+--+\n- item `code` [link](http://x.y)")
-    assert [l.kind for l in parsed] == ["break"] * 4 + ["item"]
+    assert [line.kind for line in parsed] == ["break"] * 4 + ["item"]
     assert parsed[-1].text == "item code link"
     code = "```\nresult = run(args, timeout=30)\nfor name in sorted(names): print(name)\nuser.profile.update(name, email, phone, city, zip)\n```"
-    assert all(l.kind == "break" for l in lines(code))
+    assert all(line.kind == "break" for line in lines(code))
 
 
 def test_wikilinks_and_data_lines():
     assert lines("[[2026-11-20|lent]] it to [[Sam]]")[0].text == "lent it to Sam"
-    assert [l.kind for l in lines('{"a": 1}\n[{"b": 2}]\n[x] done')] == ["cell", "cell", "prose"]
+    assert [line.kind for line in lines('{"a": 1}\n[{"b": 2}]\n[x] done')] == ["cell", "cell", "prose"]
 
 
 def test_table_cells_are_scored(parser):
     parsed = lines("| rule | limit |\n|---|---|\n| gap | 22 |")
-    assert [l.sentences for l in parsed] == [["rule", "limit"], [], ["gap", "22"]]
+    assert [line.sentences for line in parsed] == [["rule", "limit"], [], ["gap", "22"]]
     assert score("| step | result |\n|---|---|\n| build | it failed, so we rerun it |", parser=parser)["passed"]
 
 
@@ -88,10 +96,11 @@ def test_list_items_link_to_the_item_before(parser):
 def test_wall_of_text_fails(parser):
     wall = "\n".join(["The hook reads the reply and checks each line."] * 6)
     assert {"block_words", "block_lines"} <= rules(score(wall, {"block_words": 50}, parser))
+    assert "block_lines" in rules(score("\n".join(f"- Step {n} is done." for n in range(6)), parser=parser))
 
 
-def test_items_are_their_own_blocks():
-    assert [len(b) for b in blocks(lines("- one\n- two\n  more\n\npara"))] == [1, 2, 1]
+def test_a_list_is_one_block():
+    assert [len(b) for b in blocks(lines("- one\n- two\n  more\n\npara"))] == [3, 1]
 
 
 def test_hard_words_are_named(parser):
@@ -122,7 +131,7 @@ def test_check_exit_codes(tmp_path, capsys):
     assert out["values"]["line_ideas"] == 3 and "line_ideas" in out["report"]
     assert run(["score", str(good)]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys()
+    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys() and "fixed" not in out
 
 
 def test_empty_reply_has_every_value():
@@ -201,3 +210,255 @@ def test_whole_limits_show_as_int(parser):
 def test_bad_lowers_a_whole_limit_by_one():
     question = {"values": {"i": 4}, "limits": {"i": 4}, "defaults": {"i": 3}}
     assert feedback.learn({}, question, False) == {"i": 3}
+
+
+def test_long_breath_fails(parser):
+    assert "breath_words" in rules(score("We rerun the whole build on the main machine every night so that the team sees the result in the morning", parser=parser))
+    assert "breath_words" not in rules(score("We rerun the build every night, so the team sees it at nine.", parser=parser))
+
+
+def test_fix_nests_clauses_and_passes(parser):
+    shaped = fix("Run the test, and if it fails, check the log.\n\n```\nkeep, and if so, this\n```", parser=parser)
+    assert shaped.splitlines()[:3] == ["- Run the test,", "  - and if it fails,", "- check the log."]
+    assert shaped.endswith("```\nkeep, and if so, this\n```")
+    assert score(shaped, parser=parser)["passed"]
+
+
+def test_fix_keeps_code_links_and_items(parser):
+    shaped = fix("- I think `make` broke, so we wait until [the build](http://x.y) is green.\n- ok", parser=parser)
+    assert shaped.splitlines()[0] == "- I think `make` broke,"
+    assert "[the build](http://x.y)" in shaped and shaped.endswith("\n- ok")
+    assert all(line.startswith(("- ", "  ")) for line in shaped.splitlines())
+
+
+def test_fix_leaves_good_text_alone(parser):
+    good = "# Plan\n\nRun the test.\n> quoted, and if so, kept as is."
+    assert fix(good, parser=parser) == good
+
+
+def test_fix_command_writes(tmp_path):
+    reply = tmp_path / "reply.md"
+    reply.write_text("Run the test, and if it fails, check the log.\n", encoding="utf-8")
+    assert run(["fix", str(reply), "--write"]) == 0
+    assert reply.read_text(encoding="utf-8").startswith("- Run the test,\n")
+
+
+def test_score_command_offers_the_fix(tmp_path, capsys):
+    bad = tmp_path / "bad.md"
+    bad.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
+    run(["score", str(bad)])
+    assert json.loads(capsys.readouterr().out)["fixed"].startswith("- Run the test,\n")
+
+
+def test_page_analysis_has_trees_and_fix(parser):
+    result = analyze("Run the test, and if it fails, check the log.", {}, parser)
+    assert [t["form"] for t in result["sentences"][0]["tokens"]][:2] == ["Run", "the"]
+    assert result["fixed_passed"] and not result["passed"]
+
+
+def test_loss_keeps_falling_below_the_limits_and_grows_with_excess(parser, tmp_path, capsys):
+    short, longer = (score(text, parser=parser) for text in ("Run the test.", "Run the test on the build box."))
+    assert short["passed"] and longer["passed"] and 0 < short["loss"] < longer["loss"] < 1
+    one, two = (score("Run the test, and if it fails, check the log.", {"line_ideas": n}, parser)["loss"] for n in (2, 1))
+    assert 0 < one < two
+    reply = tmp_path / "reply.md"
+    reply.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
+    assert run(["loss", str(reply)]) == 0 and float(capsys.readouterr().out) == one
+
+
+def test_answers_are_kept_for_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(dialog, "ask", lambda reply, text: False)
+    question = tmp_path / "q.json"
+    for _ in range(2):
+        feedback.save(question, {"reply": "Run it.", "values": {"i": 3}, "limits": {"i": 2}, "prefs": str(tmp_path / "p.json")})
+        feedback.answer(str(question))
+    rows = [json.loads(line) for line in feedback.ANSWERS.read_text(encoding="utf-8").splitlines()]
+    assert [(r["reply"], r["good"]) for r in rows] == [("Run it.", False)] * 2
+
+
+SAMPLE = "We moved the cache into the build step so the tests run faster and the logs stay small for every new branch."
+
+
+def write(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+
+def assistant(content, stop, sidechain=False, key="m1"):
+    return {"type": "assistant", "sessionId": "s1", "isSidechain": sidechain,
+            "message": {"id": key, "role": "assistant", "stop_reason": stop, "content": content}}
+
+
+def test_claude_keeps_final_text_only(tmp_path):
+    path = tmp_path / "s1.jsonl"
+    write(path, [{"type": "user", "message": {"role": "user", "content": "hi"}}, "", "{bad",
+                 assistant([{"type": "text", "text": "Let me look."}], "tool_use", key="m0"),
+                 assistant([{"type": "tool_use", "name": "Read"}], "tool_use", key="m0"),
+                 assistant([{"type": "thinking", "thinking": "hmm"}], "end_turn"),
+                 assistant([{"type": "text", "text": "First part."}], "end_turn"),
+                 assistant([{"type": "text", "text": "Second part."}], "end_turn"),
+                 assistant([{"type": "text", "text": "Side."}], "end_turn", True, "m2")])
+    assert harvest.claude(path) == [("s1", "First part.\n\nSecond part.")]
+
+
+def test_codex_keeps_final_answers(tmp_path):
+    path = tmp_path / "rollout.jsonl"
+    message = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}
+    write(path, [{"type": "session_meta", "payload": {"id": "c1"}},
+                 {"type": "response_item", "payload": {**message, "phase": "commentary"}},
+                 {"type": "response_item", "payload": {"type": "reasoning", "summary": []}},
+                 {"type": "response_item", "payload": {**message, "phase": "final_answer"}}])
+    assert harvest.codex(path) == [("c1", "Done.")]
+
+
+def test_antigravity_keeps_replies_without_tool_calls(tmp_path):
+    path = tmp_path / "a1" / ".system_generated" / "logs" / "transcript.jsonl"
+    write(path, [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "hi"},
+                 {"type": "PLANNER_RESPONSE", "content": "Looking.", "tool_calls": [{"name": "view_file"}]},
+                 {"type": "PLANNER_RESPONSE", "content": "All set.", "thinking": "ok"}])
+    assert harvest.antigravity(path) == [("a1", "All set.")]
+
+
+def transcripts(home):
+    project = home / ".claude" / "projects" / "p"
+    write(project / "s1.jsonl", [assistant([{"type": "text", "text": text}], "end_turn", key=text[:9])
+                                 for text in (SAMPLE, "Note: " + SAMPLE, "Too short to keep.")])
+    write(project / "s1" / "subagents" / "a.jsonl", [assistant([{"type": "text", "text": SAMPLE}], "end_turn")])
+    write(home / ".codex" / "sessions" / ".tmp" / "x.jsonl", [assistant([{"type": "text", "text": SAMPLE}], "end_turn")])
+    final = {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": SAMPLE}]}
+    write(home / ".codex" / "archived_sessions" / "r.jsonl", [{"type": "response_item", "payload": final}])
+    return home
+
+
+def test_replies_skip_short_subagent_and_tmp_text(tmp_path):
+    rows = list(harvest.replies(transcripts(tmp_path)))
+    assert [r["source"] for r in rows] == ["claude", "claude", "codex"]
+    assert rows[0]["session"] == "s1" and rows[2]["session"] == "r" and len({r["id"] for r in rows}) == 3
+
+
+def test_harvest_scores_resumes_and_limits(tmp_path, parser):
+    home, out = transcripts(tmp_path / "home"), tmp_path / "replies.jsonl"
+    assert harvest.harvest(home, out, 1, parser) == 1
+    assert harvest.harvest(home, out, None, parser) == 2
+    assert harvest.harvest(home, out, None, parser) == 0
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 3 and all(r["values"].keys() == LIMITS.keys() for r in rows)
+
+
+def reply(key, session="s", **values):
+    return {"id": key, "source": "claude", "session": session, "text": key, "values": {**dict.fromkeys(RULES, 1), **values}}
+
+
+def test_close_bins():
+    assert picks.close("line_ideas", [3, 3, 3]) and not picks.close("line_ideas", [3, 3, 4])
+    assert picks.close("idea_words", [10.0, 9.5, 9.1]) and not picks.close("idea_words", [10.0, 8.0, 9.5])
+
+
+def test_triples_share_a_session_and_hold_one_axis():
+    replies = [reply(f"a{n}", reply_words=100 + n, line_ideas=n % 2 + 2) for n in range(6)]
+    replies += [reply("b0", "other"), reply("b1", "other")]
+    for seed in range(20):
+        triple = picks.choose(replies, {}, set(), random.Random(seed))
+        rows, axis = triple["replies"], triple["axis"]
+        assert all(r["id"].startswith("a") for r in rows)
+        assert picks.close(axis, [r["values"][axis] for r in rows]) and picks.differ(axis, rows)
+
+
+def test_no_triple_without_three_in_a_session():
+    assert picks.choose([reply("a"), reply("b"), reply("c", "t")], {}, set()) is None
+    assert picks.choose([reply(k) for k in "abc"], {}, set()) is None
+
+
+def test_weights_pick_the_least_sure_triple():
+    sure = [reply(f"s{n}", "x", block_lines=10 * n) for n in range(3)]
+    unsure = [reply(f"u{n}", "y", gap=10 + n * 0.1) for n in range(3)]
+    first = picks.choose(sure + unsure, {"block_lines": 1.0}, set(), random.Random(0))
+    assert {r["id"][0] for r in first["replies"]} == {"u"}
+    shown = {frozenset(r["id"] for r in unsure)}
+    assert {r["id"][0] for r in picks.choose(sure + unsure, {"block_lines": 1.0}, shown)["replies"]} == {"s"}
+
+
+def test_pick_log(tmp_path):
+    log, rows = tmp_path / "picks.jsonl", {r["id"]: r for r in (reply("a", gap=3), reply("b"), reply("c"))}
+    picks.record(log, rows, {"axis": "gap", "ids": ["a", "b", "c"], "chosen": "b"})
+    picks.record(log, rows, {"axis": "gap", "ids": ["c", "b", "a"], "chosen": None})
+    saved = picks.history(log)
+    assert [(p["chosen"], p["axis"]) for p in saved] == [(1, "gap"), (None, "gap")]
+    assert saved[0]["values"][0]["gap"] == 3
+
+
+def synthetic(truth, count, rng):
+    out = []
+    for _ in range(count):
+        values = [{rule: rng.uniform(0, 2) * limit for rule, limit in LIMITS.items()} for _ in range(3)]
+        probs = chances([truth.get(rule, 1.0) for rule in RULES], [features(v) for v in values])
+        out.append({"ids": ["a", "b", "c"], "values": values, "chosen": rng.choices(range(3), probs)[0]})
+    return out
+
+
+def test_fit_recovers_order_of_known_weights():
+    fit = weights.fit(synthetic({"line_ideas": 4, "reply_words": 0, "gap": -2}, 300, random.Random(1)))
+    assert fit["line_ideas"] > fit["block_lines"] > fit["reply_words"] > fit["gap"]
+    assert fit["gap"] < 0 and fit["line_ideas"] > 2
+
+
+def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
+    log = tmp_path / "picks.jsonl"
+    write(log, synthetic({"line_ideas": 4}, 40, random.Random(2)))
+    assert run(["weights", "--picks", str(log), "--out", str(constants.WEIGHTS)]) == 0
+    assert json.loads(capsys.readouterr().out)["picks"] == 40
+    assert weights.load().keys() == LIMITS.keys()
+    weights.save({"line_ideas": 3})
+    bad = "Run the test, and if it fails, check the log."
+    heavy, plain = score(bad, parser=parser), score(bad, parser=parser, weights={})
+    excess = sum(p["severity"] - 1 for p in plain["problems"] if p["rule"] == "line_ideas")
+    assert heavy["loss"] - plain["loss"] == pytest.approx(2 * (excess + constants.LOSS_BELOW), abs=0.01)
+
+
+def test_label_routes(tmp_path, parser):
+    replies, log = tmp_path / "replies.jsonl", tmp_path / "picks.jsonl"
+    write(replies, [reply(f"a{n}", reply_words=100, gap=n) for n in range(3)])
+    server = HTTPServer(("127.0.0.1", 0), handler({}, parser, Labels(replies, log)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert b"Press 1, 2 or 3" in urlopen(f"{url}/label").read()
+        triple = json.loads(urlopen(f"{url}/triple").read())
+        ids = [r["id"] for r in triple["replies"]]
+        body = json.dumps({"axis": triple["axis"], "ids": ids, "chosen": ids[2]}).encode()
+        assert json.loads(urlopen(f"{url}/pick", body).read())["chosen"] == 2
+        assert json.loads(urlopen(f"{url}/triple").read()) == {}
+    finally:
+        server.shutdown()
+    assert picks.history(log)[0]["ids"] == ids
+
+
+def test_train_reward_prefers_short_lines_that_keep_meaning(parser):
+    from strata import train
+    wall = "We rerun the whole build on the main machine every night so that the team sees the result in the morning."
+    tidy = "We rerun the build every night.\nThe team sees the result in the morning."
+    assert train.reward(tidy, 0.9, parser, {}) > train.reward(wall, 0.9, parser, {})
+    assert train.reward(tidy, 0.3, parser, {}) < train.reward(wall, 0.9, parser, {})
+
+
+def test_train_meaning_matches_each_original_chunk():
+    from strata import train
+    vectors = {"a": [1.0, 0.0], "b": [0.0, 1.0], " ": [0.0, 0.0]}
+
+    def embed(texts):
+        import numpy
+        return numpy.array([vectors[t] for t in texts])
+    assert train.kept(embed, "a\n\nb", "b\n\na") == 1
+    assert train.kept(embed, "a\n\nb", "a") == 0.5
+
+
+def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path):
+    from strata import train
+    sessions = [f"s{n}" for n in range(200)]
+    rows = [{"session": s, "text": "x", "values": {"line_ideas": 9}} for s in sessions]
+    rows.append({"session": "s0", "text": "ok", "values": {"line_ideas": 1}})
+    path = tmp_path / "replies.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    fit, held = train.failing(path), train.failing(path, held=True)
+    assert len(fit) + len(held) == 200 and 0 < len(held) < 60
+    assert train.examples(fit)[0]["original"] == "x"

@@ -6,6 +6,7 @@ Scores how hard an LLM reply is to read, from its Markdown layout and the gramma
 
 - Too many words in the reply, a sentence, a paragraph or a line run
 - Too many ideas (clauses) on one line
+- Too many words between pauses when read aloud; commas, new lines and bullets are pauses
 - Rare long words, and linked words placed far apart
 - Prose hidden in tables, data lines, code blocks or drawings still counts
 
@@ -27,11 +28,16 @@ line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cac
   └ because the cache was cleared  (advcl)
   └ so we need to rerun it  (conj)
 
-limits {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
-defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
+limits {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
+defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
 ```
 
-- `score` prints the full JSON.
+- `score` prints the full JSON, with a `fixed` reshape when it fails.
+- `fix` puts each clause on its own nested bullet, so lines pass. `--write` edits the file.
+- `serve` opens a local page: paste text, see problems, the reshape and a Reed-Kellogg diagram of each sentence.
+- `harvest` scores final replies from local Claude Code, Codex and Antigravity transcripts into `~/.agents/strata-replies.jsonl`. `--limit N` scores N more.
+- `serve` then shows `/label`: three replies from one session, alike on one rule. Press 1, 2 or 3 for the easiest to read, s to skip.
+- `weights` fits rule weights from those picks into `~/.agents/strata-weights.json`. `loss` uses them.
 - `--ask` asks you, at most once an hour, if a reply near a limit was good. Your answer tunes the limits in `~/.agents/prose.json`, or in the file given by `--prefs`.
 
 ![reply check popup](docs/popup.png)
