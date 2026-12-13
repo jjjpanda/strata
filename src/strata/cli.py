@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import feedback, picks, weights
 from .constants import MODELS, PICKS, REPLIES, REWRITER, TRAIN_STEPS, WEIGHTS
-from .harvest import harvest
+from .harvest import harvest, rescore
 from .score import LIMITS, report, score
 from .shape import fix
 from .web import serve
@@ -24,6 +24,9 @@ def build() -> argparse.ArgumentParser:
     fitted = commands.add_parser("weights", help="Fit rule weights from your picks")
     fitted.add_argument("--picks", type=Path, default=PICKS)
     fitted.add_argument("--out", type=Path, default=WEIGHTS)
+    rescored = commands.add_parser("rescore", help="Recompute saved reply and pick values")
+    rescored.add_argument("--replies", type=Path, default=REPLIES)
+    rescored.add_argument("--picks", type=Path, default=PICKS)
     trained = commands.add_parser("train", help="Train a rewriter on failing replies, with loss as the reward")
     trained.add_argument("--replies", type=Path, default=REPLIES)
     trained.add_argument("--models", type=Path, default=MODELS, help="Folder with the base model and embedder")
@@ -58,7 +61,7 @@ def run(argv: list[str] | None = None) -> int:
         text = Path(args.file).read_text(encoding="utf-8")
         print(rewrite(text, args.models, None if args.base else args.models / REWRITER))
         return 0
-    if args.command in ("harvest", "weights"):
+    if args.command in ("harvest", "weights", "rescore"):
         return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
     if args.command == "serve":
@@ -72,6 +75,10 @@ def run(argv: list[str] | None = None) -> int:
 def learned(args) -> int:
     if args.command == "harvest":
         print(f"strata: {harvest(Path.home(), args.out, args.limit)} new replies in {args.out}")
+        return 0
+    if args.command == "rescore":
+        n_replies, n_picks = rescore(args.replies, args.picks)
+        print(json.dumps({"replies": n_replies, "picks": n_picks}, indent=2))
         return 0
     chosen = [p for p in picks.history(args.picks) if p.get("chosen") is not None]
     fit = weights.fit(chosen)

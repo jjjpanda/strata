@@ -44,6 +44,18 @@ class Tree:
             i = self.token(i).head
         return i
 
+    def unit_of(self, i: int):
+        clause = self.owner[i]
+        return ("hidden", clause) if self.hidden.get(clause, clause) <= i < clause else clause
+
+    def offsets(self, sentence: str) -> list[int]:
+        out, at = [], 0
+        for token in self.tokens:
+            found = sentence.find(token.form, at)
+            out.append(found if found >= 0 else at)
+            at = out[-1] + len(token.form) if found >= 0 else at
+        return out
+
     def count(self) -> int:
         return len(self.clauses) + len(self.hidden)
 

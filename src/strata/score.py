@@ -4,8 +4,8 @@ from collections import Counter
 from pathlib import Path
 
 from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS, LOSS_BELOW
-from .text import blocks, lines, words
-from .tree import Parser, Token
+from .text import Unit, blocks, lines, units, words
+from .tree import Parser, Token, Tree
 from .weights import load as load_weights
 
 PAUSE = re.compile(r"[,;:()\u2013\u2014]|\s-\s")
@@ -20,9 +20,8 @@ def syllables(word: str) -> int:
 
 
 def hard(token: Token) -> bool:
-    w = token.form
-    return (w.isalpha() and w[1:].islower() and token.upos != "PROPN" and syllables(w) >= HARD_SYLLABLES
-            and w.lower() not in COMMON and token.lemma not in COMMON)
+    w = token.form.lower()
+    return w.isalpha() and syllables(w) >= HARD_SYLLABLES and w not in COMMON and token.lemma not in COMMON
 
 
 class Flags:
@@ -39,40 +38,69 @@ class Flags:
 def whole(flag: Flags, every: list[str], trees: list) -> float:
     tokens = [t for tree in trees for t in tree.tokens if t.form.isalpha()]
     difficult = Counter(t.form.lower() for t in tokens if hard(t))
-    share = round(sum(difficult.values()) / len(tokens), 2) if tokens else 0
+    share = sum(difficult.values()) / len(tokens) if tokens else 0
     flag("reply_words", None, len(every), "Cut the reply to what the user needs.")
     flag("hard_words", None, share,
          f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(HARD_EXAMPLES))}.")
     return share
 
 
-def sentence(flag: Flags, line, text: str, tree) -> dict:
-    count, (gap, word, head) = len(words(text)), tree.gap()
-    flag("sentence_words", line.number, count, "Split it into short lines.", text)
-    breath = max(PAUSE.split(text), key=lambda part: len(words(part)))
-    flag("breath_words", line.number, len(words(breath)),
-         f"Add a pause in '{' '.join(words(breath)[:4])} ...': a comma, a new line or a bullet.", text)
-    flag("gap", line.number, gap, f"Put '{word}' next to '{head}'.", text)
-    return {"line": line.number, "kind": line.kind, "text": text, "words": count,
+def clause_groups(unit: Unit, tree: Tree) -> tuple[list[list[int]], list[list]]:
+    if len(unit.spans) == 1:
+        return [[0]], [[]]
+    ends, at = [], -1
+    for _, part in unit.spans:
+        at += 1 + len(part)
+        ends.append(at)
+    span_units = [[] for _ in unit.spans]
+    k = 0
+    for i, pos in enumerate(tree.offsets(unit.text), 1):
+        while k + 1 < len(ends) and pos > ends[k]:
+            k += 1
+        if tree.token(i).rel not in ("punct", "cc"):
+            span_units[k].append(tree.unit_of(i))
+    groups = [[0]]
+    for k in range(len(unit.spans) - 1):
+        a, b = span_units[k], span_units[k + 1]
+        if a and b and a[-1] != b[0] and set(a).isdisjoint(b):
+            groups.append([k + 1])
+        else:
+            groups[-1].append(k + 1)
+    return groups, span_units
+
+
+def sentence(flag: Flags, unit: Unit, tree: Tree, groups: list[list[int]]) -> dict:
+    count, (gap, word, head) = len(words(unit.text)), tree.gap()
+    flag("sentence_words", unit.line, count, "Split it into short lines.", unit.text)
+    chunks = [" ".join(unit.spans[k][1] for k in g) for g in groups]
+    parts = [p for c in chunks for p in PAUSE.split(c)]
+    breath = max(parts, key=lambda part: len(words(part)))
+    flag("breath_words", unit.line, len(words(breath)),
+         f"Add a pause in '{' '.join(words(breath)[:4])} ...': a comma, a new line or a bullet.", unit.text)
+    flag("gap", unit.line, gap, f"Put '{word}' next to '{head}'.", unit.text)
+    return {"line": unit.line, "kind": unit.kind, "text": unit.text, "words": count,
             "clauses": tree.count(), "gap": gap, "diagram": tree.diagram()}
 
 
-def group_ideas(units: list, trees: list) -> dict:
+def group_ideas(parsed_units: list[Unit], trees: list[Tree], grouped: list) -> dict:
     ideas = {}
-    for (line, text), tree in zip(units, trees):
-        key = (line.number, text if text in line.alone else "")
-        count, worst = ideas.get(key, (0, None))
-        ideas[key] = (count + tree.count(), worst if worst and worst[0].count() >= tree.count() else (tree, text))
+    for unit, tree, (groups, span_units) in zip(parsed_units, trees, grouped):
+        for g in groups:
+            line_no = unit.spans[g[0]][0]
+            g_count = tree.count() if len(groups) == 1 else max(len({cu for k in g for cu in span_units[k]}), 1)
+            key = (line_no, id(unit) if unit.alone else 0)
+            count, worst = ideas.get(key, (0, None))
+            ideas[key] = (count + g_count, worst if worst and worst[0].count() >= tree.count() else (tree, unit.text))
     return ideas
 
 
-def line_ideas(flag: Flags, ideas: dict, every: list[str]) -> None:
+def line_ideas(flag: Flags, ideas: dict, trees: list[Tree], every: list[str]) -> None:
     for (number, _), (count, (tree, text)) in ideas.items():
         flag("line_ideas", number, count,
              f"Put one idea on each line. Break before '{tree.split_point()}'. Use a new line, a bullet or an arrow."
              if tree.count() > 1 else "Put each sentence on its own line.", text)
-    total = sum(count for count, _ in ideas.values())
-    flag("idea_words", None, round(len(every) / total, 2) if total else 0, "Cut words that do not add to an idea.")
+    total = sum(tree.count() for tree in trees)
+    flag("idea_words", None, len(every) / total if total else 0, "Cut words that do not add to an idea.")
 
 
 def block_sizes(flag: Flags, parsed: list) -> None:
@@ -94,27 +122,32 @@ def score(markdown: str, limits: dict | None = None, parser: Parser | None = Non
     limits = {key: int(value) if isinstance(LIMITS.get(key), int) and float(value).is_integer() else value
               for key, value in {**LIMITS, **(limits or {})}.items()}
     parsed = lines(markdown)
-    units = [(line, s) for line in parsed for s in line.sentences]
-    trees = (parser or Parser()).parse([s for _, s in units])
+    parsed_units = units(parsed)
+    trees = (parser or Parser()).parse([u.text for u in parsed_units])
+    grouped = [clause_groups(u, t) for u, t in zip(parsed_units, trees)]
     flag, every = Flags(limits), [w for line in parsed for w in words(line.text)]
     share = whole(flag, every, trees)
-    sentences = [sentence(flag, line, text, tree) for (line, text), tree in zip(units, trees)]
-    line_ideas(flag, group_ideas(units, trees), every)
+    sentences = [sentence(flag, u, t, groups) for u, t, (groups, _) in zip(parsed_units, trees, grouped)]
+    line_ideas(flag, group_ideas(parsed_units, trees, grouped), trees, every)
     block_sizes(flag, parsed)
     flag.problems.sort(key=lambda p: -p["severity"])
     return {"passed": not flag.problems, "loss": loss(flag, weights), "limits": limits, "defaults": LIMITS, "words": len(every),
             "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems}
 
 
+def shown(value):
+    return round(value, 4) if isinstance(value, float) else value
+
+
 def report(result: dict, detail: bool = False) -> str:
     worst = {}
     for p in result["problems"]:
-        worst.setdefault(p["rule"], {k: p[k] for k in ("value", "limit", "line") if p[k] is not None})
+        worst.setdefault(p["rule"], {k: shown(p[k]) for k in ("value", "limit", "line") if p[k] is not None})
     rows = ["PASS" if result["passed"] else f"FAIL {json.dumps(worst)}"]
     if not detail:
         return rows[0]
     for p in result["problems"]:
-        rows += ["", f"{'reply' if p['line'] is None else 'line ' + str(p['line'])}: {p['rule']} {p['value']}/{p['limit']}. {p['fix']}"]
+        rows += ["", f"{'reply' if p['line'] is None else 'line ' + str(p['line'])}: {p['rule']} {shown(p['value'])}/{p['limit']}. {p['fix']}"]
         rows += [s["diagram"] for s in result["sentences"] if p["text"] and (s["line"], s["text"]) == (p["line"], p["text"])][:1]
     rows += ["", f"limits {json.dumps(result['limits'])}", f"defaults {json.dumps(result['defaults'])}"]
     return "\n".join(rows)

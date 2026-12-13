@@ -98,3 +98,36 @@ def harvest(home: Path, out: Path, limit: int | None = None, parser: Parser | No
     if todo:
         print(file=sys.stderr)
     return len(todo)
+
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    tmp.replace(path)
+
+
+def rescore_picks(picks_path: Path | None, by_id: dict) -> int:
+    if not picks_path or not picks_path.exists():
+        return 0
+    pick_rows = list(records(picks_path))
+    updated = 0
+    for p in pick_rows:
+        if "ids" in p and all(i in by_id for i in p["ids"]):
+            p["values"] = [by_id[i] for i in p["ids"]]
+            updated += 1
+    write_jsonl(picks_path, pick_rows)
+    return updated
+
+
+def rescore(replies_path: Path, picks_path: Path | None = None, parser: Parser | None = None) -> tuple[int, int]:
+    if not replies_path.exists():
+        return 0, 0
+    rows = list(records(replies_path))
+    parser = parser or (Parser() if any("text" in r for r in rows) else None)
+    for row in rows:
+        if "text" in row:
+            row["values"] = score(row["text"], {}, parser, {})["values"]
+    write_jsonl(replies_path, rows)
+    by_id = {r["id"]: r["values"] for r in rows if "id" in r and "values" in r}
+    return len(rows), rescore_picks(picks_path, by_id)

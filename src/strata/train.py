@@ -14,6 +14,7 @@ from .constants import (
     TRAIN_MAX_WORDS,
 )
 from .score import score
+from .text import words
 from .tree import Parser
 from .weights import load as load_weights
 
@@ -25,10 +26,16 @@ def held_out(session: str) -> bool:
     return int(hashlib.sha256(session.encode()).hexdigest(), 16) % 100 < HELD_OUT
 
 
-def failing(path: Path, held: bool = False) -> list[dict]:
+def failing(path: Path, held: bool = False, parser: Parser | None = None) -> list[dict]:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return [r for r in rows if held_out(r["session"]) == held and r["values"].get("reply_words", 0) <= TRAIN_MAX_WORDS
-            and any(r["values"].get(rule, 0) > limit for rule, limit in LIMITS.items())]
+    candidates = [r for r in rows if held_out(r["session"]) == held and len(words(r["text"])) <= TRAIN_MAX_WORDS]
+    parser = parser or (Parser() if candidates else None)
+    out = []
+    for r in candidates:
+        vals = score(r["text"], {}, parser, {})["values"]
+        if any(vals.get(rule, 0) > limit for rule, limit in LIMITS.items()):
+            out.append({**r, "values": vals})
+    return out
 
 
 def chunks(text: str) -> list[str]:
@@ -70,9 +77,10 @@ def train(replies: Path, models: Path, out: Path, steps: int) -> Path:
     config = GRPOConfig(output_dir=str(out), max_steps=steps, **TRAIN_ARGS)
     base = str(models / BASE_MODEL)
     model = AutoModelForCausalLM.from_pretrained(base, dtype="bfloat16")
+    parser = Parser()
     trainer = GRPOTrainer(model=model, args=config, processing_class=AutoTokenizer.from_pretrained(base),
-                          reward_funcs=rewards(embed, Parser(), load_weights()),
-                          train_dataset=Dataset.from_list(examples(failing(replies))),
+                          reward_funcs=rewards(embed, parser, load_weights()),
+                          train_dataset=Dataset.from_list(examples(failing(replies, parser=parser))),
                           peft_config=LoraConfig(**LORA))
     trainer.train()
     trainer.save_model(str(out))

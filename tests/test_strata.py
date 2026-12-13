@@ -6,12 +6,23 @@ from urllib.request import urlopen
 
 import pytest
 
-from strata import LIMITS, Parser, constants, dialog, feedback, harvest, picks, report, score, weights
+from strata import (
+    LIMITS,
+    Parser,
+    constants,
+    dialog,
+    feedback,
+    harvest,
+    picks,
+    report,
+    score,
+    weights,
+)
 from strata.cli import run
 from strata.shape import fix
 from strata.text import blocks, lines
-from strata.weights import RULES, chances, features
 from strata.web import Labels, analyze, handler
+from strata.weights import RULES, chances, features
 
 
 @pytest.fixture(scope="module")
@@ -452,13 +463,75 @@ def test_train_meaning_matches_each_original_chunk():
     assert train.kept(embed, "a\n\nb", "a") == 0.5
 
 
-def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path):
+def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path, parser):
     from strata import train
     sessions = [f"s{n}" for n in range(200)]
-    rows = [{"session": s, "text": "x", "values": {"line_ideas": 9}} for s in sessions]
-    rows.append({"session": "s0", "text": "ok", "values": {"line_ideas": 1}})
+    rows = [{"session": s, "text": "Run the test, and if it fails, check the log.", "values": {"line_ideas": 1}} for s in sessions]
+    rows.append({"session": "s0", "text": "Run it.", "values": {"line_ideas": 9}})
     path = tmp_path / "replies.jsonl"
     path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-    fit, held = train.failing(path), train.failing(path, held=True)
+    fit, held = train.failing(path, parser=parser), train.failing(path, held=True, parser=parser)
     assert len(fit) + len(held) == 200 and 0 < len(held) < 60
-    assert train.examples(fit)[0]["original"] == "x"
+    assert train.examples(fit)[0]["original"] == "Run the test, and if it fails, check the log."
+
+
+def test_mid_clause_line_chopping_fails_while_clause_breaks_pass(parser):
+    chopped = ("We rerun the\nwhole build on\nthe main machine\nevery night so\n"
+               "that the team\nsees the result\nin the morning.")
+    bad = score(chopped, parser=parser)
+    assert not bad["passed"] and {"breath_words", "idea_words", "block_lines"} <= rules(bad)
+    assert bad["sentences"][0]["clauses"] == 2
+    good = score("Run the test,\nand if it fails,\ncheck the log.", parser=parser)
+    assert good["passed"] and good["sentences"][0]["clauses"] == 3
+
+
+def test_fenced_short_prose_fails_while_real_code_block_is_skipped(parser):
+    prose = ("```\nWhen in the Course\nof human events,\nit becomes necessary\n"
+             "for one people\nto dissolve the\npolitical bands which\n"
+             "have connected them\nwith another, they\nshould declare why.\n```")
+    assert not score(prose, parser=parser)["passed"]
+    code = "```\nimport os\ndef greet(name):\n    x = name.strip()\n    return None\n```"
+    parsed = lines(code)
+    assert all(line.kind == "break" for line in parsed) and score(code, parser=parser)["words"] == 0
+
+
+def test_inline_backticks_and_fake_links_cannot_hide_prose(parser):
+    backtick = "`When in the Course of human events it becomes necessary for one people to dissolve the political bands which have connected them with another.`"
+    fake_link = "[link](When in the Course of human events it becomes necessary for one people to dissolve the political bands.)"
+    assert not score(backtick, parser=parser)["passed"]
+    assert not score(fake_link, parser=parser)["passed"]
+    assert lines("- run `uv run pytest -q` for [the build](http://x.y)")[0].text == "run code for the build"
+
+
+def test_hard_words_are_case_insensitive_and_unrounded(parser):
+    assert "hard_words" in rules(score("Configuration Initialization Necessitates Comprehensive Documentation.", parser=parser))
+    assert "hard_words" in rules(score("NECESSITATES", parser=parser))
+    sixteen = "We need a good test run on the main box right now so it necessitates care."
+    assert "hard_words" in rules(score(sixteen, parser=parser))
+
+
+def test_quote_adds_no_phantom_token(parser):
+    result = score('"Run the test."', parser=parser)
+    assert result["words"] == 3 and len(result["sentences"]) == 1
+
+
+def test_headings_and_tables_do_not_reset_blocks(parser):
+    glued = "# Step\n| a | b |\nOne.\nTwo.\nThree."
+    assert "block_lines" in rules(score(glued, parser=parser))
+    spaced = "# Step\n\n| a | b |\n\nOne.\nTwo.\nThree."
+    assert "block_lines" not in rules(score(spaced, parser=parser))
+
+
+def test_rescore_updates_cached_replies_and_picks(tmp_path, parser, capsys):
+    replies_path, picks_path = tmp_path / "replies.jsonl", tmp_path / "picks.jsonl"
+    ids = ["r1", "r2", "r3"]
+    texts = ["Run it.", "Check it.", "Run the test, and if it fails, check the log."]
+    write(replies_path, [{"id": i, "text": t, "values": dict.fromkeys(RULES, 0)} for i, t in zip(ids, texts)])
+    write(picks_path, [{"ids": ids, "chosen": 0, "values": [dict.fromkeys(RULES, 0)] * 3}])
+    assert run(["rescore", "--replies", str(replies_path), "--picks", str(picks_path)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"replies": 3, "picks": 1}
+    saved_replies = [json.loads(line) for line in replies_path.read_text(encoding="utf-8").splitlines()]
+    saved_picks = [json.loads(line) for line in picks_path.read_text(encoding="utf-8").splitlines()]
+    assert saved_replies[2]["values"]["line_ideas"] == 3
+    assert saved_picks[0]["values"][2]["line_ideas"] == 3

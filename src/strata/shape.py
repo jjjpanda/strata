@@ -33,15 +33,6 @@ def protect(text: str) -> tuple[str, list[str]]:
     return KEEP.sub(slot, text), kept
 
 
-def offsets(tree: Tree, sentence: str) -> list[int]:
-    out, at = [], 0
-    for token in tree.tokens:
-        found = sentence.find(token.form, at)
-        out.append(found if found >= 0 else at)
-        at = out[-1] + len(token.form) if found >= 0 else at
-    return out
-
-
 def tight(tree: Tree, clause: int) -> bool:
     return tree.token(clause).rel in TIGHT and len(tree.span(clause)) < SHAPE_TIGHT_WORDS
 
@@ -64,7 +55,7 @@ def depth(tree: Tree, key) -> int:
 
 def pieces(tree: Tree, sentence: str) -> list[tuple[int, str]]:
     starts, last = [], None
-    for i, at in enumerate(offsets(tree, sentence), 1):
+    for i, at in enumerate(tree.offsets(sentence), 1):
         if tree.token(i).rel == "punct":
             continue
         if group(tree, i) != last:
