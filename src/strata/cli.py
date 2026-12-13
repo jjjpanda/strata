@@ -36,7 +36,7 @@ def build() -> argparse.ArgumentParser:
     distilled.add_argument("--out", type=Path, default=SYNTH)
     distilled.add_argument("--gemma", default=GEMMA_URL)
     distilled.add_argument("--limit", type=int)
-    distilled.add_argument("--attempts", type=int, default=2)
+    distilled.add_argument("--attempts", type=int, default=3)
     trained = commands.add_parser("train", help="Train a LoRA SFT rewriter on human and distilled edits")
     trained.add_argument("--edits", type=Path, default=EDITS)
     trained.add_argument("--synth", type=Path, default=SYNTH)

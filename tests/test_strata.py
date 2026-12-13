@@ -501,38 +501,68 @@ def test_gemma_demos_and_distill(tmp_path, parser, monkeypatch):
         {"id": "d1", "original": "Long one.", "edited": "Short one.", "skipped": False},
         {"id": "d2", "original": "Skip me.", "edited": "Nope.", "skipped": True},
     ])
+    long1 = (
+        "Run the full test suite on the main box right now, and if it fails on any step, "
+        "check the worker log before restarting the service on the node."
+    )
+    long2 = (
+        "Wait until the container build finishes on the staging host before checking the startup logs "
+        "and opening a follow-up ticket for the remaining configuration fixes."
+    )
+    long3 = (
+        "Verify the database migration script against a snapshot of production rows before running "
+        "the automated rollout across every region in the primary cluster today."
+    )
     write(excerpts, [
         {"id": "d1", "source": "claude", "text": "Long one."},
-        {"id": "x1", "source": "claude", "text": "Run the test, and if it fails, check the log."},
-        {"id": "x2", "source": "codex", "text": "Wait until the build completes before checking logs."},
+        {"id": "x1", "source": "claude", "text": long1},
+        {"id": "x2", "source": "codex", "text": long2},
+        {"id": "x3", "source": "antigravity", "text": long3},
     ])
     assert gemma.demos(edits) == [("Long one.", "Short one.")]
-    replies = {
-        "x1": [
-            "Run the test, and if it fails, check the log.",
-            "Run the test.\nIf it fails -> check the log.",
-        ],
-        "x2": ["Check the logs after the build."],
-    }
+    good1 = (
+        "Run the test suite on the main box.\n"
+        "If it fails -> check the worker log.\n"
+        "Then restart the service on the node."
+    )
+    bad1 = (
+        "Run the full test suite on the main box, and if it fails on any step, "
+        "check the worker log before restarting the service."
+    )
+    good2 = (
+        "Wait until the container build finishes on staging.\n"
+        "Then check the startup logs.\n"
+        "Open a ticket for the remaining configuration fixes."
+    )
 
     def fake_draft(text, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL, examples=()):
         assert examples == [("Long one.", "Short one.")]
-        return replies["x1"][0] if "Run the test" in text else replies["x2"][0]
+        if "worker log" in text:
+            return bad1
+        if "staging host" in text:
+            return good2
+        return 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}'
 
-    def fake_revise(text, candidate, feedback, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL, examples=()):
-        assert "line_ideas" in feedback
-        return replies["x1"][1]
+    def fake_revise(candidate, result, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
+        if "worker log" in candidate:
+            assert "Put one idea on each line" in gemma.issues(result)
+            return good1
+        return 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}'
 
     def fake_lost(original, rewrite, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
-        return "None." if "Run the test" in original else "- Missing build timing detail."
+        return "None." if "worker log" in original else "- Missing staging host detail."
 
     monkeypatch.setattr(gemma, "draft", fake_draft)
     monkeypatch.setattr(gemma, "revise", fake_revise)
     monkeypatch.setattr(gemma, "lost", fake_lost)
     summary = gemma.distill(excerpts, edits, out, parser=parser)
-    assert summary == {"processed": 2, "kept": 1, "passed": 2}
+    assert summary == {"processed": 3, "kept": 1, "passed": 3}
     saved = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
-    assert [(r["id"], r["kept"], r["passed"]) for r in saved] == [("x1", True, True), ("x2", False, True)]
+    assert [(r["id"], r["kept"], r["passed"], r["lost"]) for r in saved] == [
+        ("x1", True, True, "None."),
+        ("x2", False, True, "- Missing staging host detail."),
+        ("x3", False, True, "invalid rewrite"),
+    ]
     assert gemma.distill(excerpts, edits, out, parser=parser) == {"processed": 0, "kept": 0, "passed": 0}
 
 

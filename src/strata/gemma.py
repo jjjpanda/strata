@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .constants import GEMMA_MODEL, GEMMA_TIMEOUT, GEMMA_URL
 from .harvest import records
-from .score import report, score
+from .score import score
 from .tree import Parser
 
 DRAFT_PROMPT = (
@@ -13,6 +13,11 @@ DRAFT_PROMPT = (
     "Cut filler, meta-chatter, and low-value details like long commit hashes, while keeping core facts, paths, symbols, numbers, caveats, and next actions. "
     "Use plain, direct phrasing. "
     "Return only the rewritten text, with no preamble or commentary."
+)
+
+REVISE_PROMPT = (
+    "Edit the draft below to fix the listed readability issues while keeping all its facts and meaning. "
+    "Return only the full revised text, with no commentary or status messages."
 )
 
 LOST_PROMPT = (
@@ -68,19 +73,16 @@ def draft(
     return chat(DRAFT_PROMPT, text, url=url, model=model, examples=examples)
 
 
-def revise(
-    text: str,
-    candidate: str,
-    feedback: str,
-    url: str = GEMMA_URL,
-    model: str = GEMMA_MODEL,
-    examples: list[tuple[str, str]] = (),
-) -> str:
-    msgs = messages(DRAFT_PROMPT, text, examples) + [
-        {"role": "assistant", "content": candidate},
-        {"role": "user", "content": f"Fix these readability issues and return only the rewrite:\n{feedback}"},
-    ]
-    return _post(msgs, url=url, model=model)
+def issues(result: dict) -> str:
+    lines = []
+    for p in result["problems"]:
+        where = "reply" if p["line"] is None else f"line {p['line']}"
+        lines.append(f"- {where} - {p['fix']}")
+    return "\n".join(lines)
+
+
+def revise(candidate: str, result: dict, url: str = GEMMA_URL, model: str = GEMMA_MODEL) -> str:
+    return chat(REVISE_PROMPT, f"Draft:\n{candidate}\n\nIssues to fix:\n{issues(result)}", url=url, model=model)
 
 
 def lost(original: str, rewrite: str, url: str = GEMMA_URL, model: str = GEMMA_MODEL) -> str:
@@ -94,6 +96,10 @@ def demos(path: Path, limit: int = 8) -> list[tuple[str, str]]:
     return pairs[:limit]
 
 
+def sane(text: str, words_count: int, orig_words: int) -> bool:
+    return words_count >= max(20, int(0.30 * orig_words)) and not text.lstrip().startswith(("FAIL", "PASS"))
+
+
 def distill_row(
     row: dict,
     examples: list[tuple[str, str]],
@@ -102,16 +108,20 @@ def distill_row(
     attempts: int,
     parser: Parser,
 ) -> dict:
+    orig_words = score(row["text"], parser=parser)["words"]
     cand = draft(row["text"], url=url, model=model, examples=examples)
     res = score(cand, parser=parser)
     for _ in range(max(0, attempts - 1)):
-        if res["passed"]:
+        if res["passed"] and sane(cand, res["words"], orig_words):
             break
-        cand = revise(row["text"], cand, report(res), url=url, model=model, examples=examples)
-        res = score(cand, parser=parser)
-    lost_out = lost(row["text"], cand, url=url, model=model)
+        nxt = revise(cand, res, url=url, model=model)
+        nxt_res = score(nxt, parser=parser)
+        if sane(nxt, nxt_res["words"], orig_words) or not sane(cand, res["words"], orig_words):
+            cand, res = nxt, nxt_res
+    valid = sane(cand, res["words"], orig_words)
+    lost_out = lost(row["text"], cand, url=url, model=model) if valid else "invalid rewrite"
     no_loss = lost_out.strip().lower().rstrip(".") == "none"
-    kept = bool(res["passed"] and no_loss)
+    kept = bool(valid and res["passed"] and no_loss)
     return {
         "id": row["id"],
         "source": row.get("source", ""),
@@ -132,7 +142,7 @@ def distill(
     url: str = GEMMA_URL,
     model: str = GEMMA_MODEL,
     limit: int | None = None,
-    attempts: int = 2,
+    attempts: int = 3,
     parser: Parser | None = None,
 ) -> dict:
     examples = demos(edits)
