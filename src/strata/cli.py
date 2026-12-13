@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from . import feedback, picks, weights
-from .constants import EDITS, EXCERPTS, GEMMA_URL, MODELS, PICKS, REPLIES, REWRITER, TRAIN_STEPS, WEIGHTS
+from .constants import EDITS, EXCERPTS, GEMMA_URL, MODELS, PICKS, REPLIES, REWRITER_SFT, SFT_EPOCHS, SYNTH, WEIGHTS
 from .harvest import harvest, rescore
 from .score import LIMITS, report, score
 from .shape import fix
@@ -30,13 +30,23 @@ def build() -> argparse.ArgumentParser:
     rescored = commands.add_parser("rescore", help="Recompute saved reply and pick values")
     rescored.add_argument("--replies", type=Path, default=REPLIES)
     rescored.add_argument("--picks", type=Path, default=PICKS)
-    trained = commands.add_parser("train", help="Train a rewriter on failing replies, with loss as the reward")
-    trained.add_argument("--replies", type=Path, default=REPLIES)
-    trained.add_argument("--models", type=Path, default=MODELS, help="Folder with the base model and embedder")
-    trained.add_argument("--steps", type=int, default=TRAIN_STEPS)
+    distilled = commands.add_parser("distill", help="Rewrite excerpts with Gemma using saved edits as examples")
+    distilled.add_argument("--excerpts", type=Path, default=EXCERPTS)
+    distilled.add_argument("--edits", type=Path, default=EDITS)
+    distilled.add_argument("--out", type=Path, default=SYNTH)
+    distilled.add_argument("--gemma", default=GEMMA_URL)
+    distilled.add_argument("--limit", type=int)
+    distilled.add_argument("--attempts", type=int, default=2)
+    trained = commands.add_parser("train", help="Train a LoRA SFT rewriter on human and distilled edits")
+    trained.add_argument("--edits", type=Path, default=EDITS)
+    trained.add_argument("--synth", type=Path, default=SYNTH)
+    trained.add_argument("--models", type=Path, default=MODELS, help="Folder with the base model")
+    trained.add_argument("--out", type=Path)
+    trained.add_argument("--epochs", type=int, default=SFT_EPOCHS)
     rewritten = commands.add_parser("rewrite", help="Rewrite a file with the trained rewriter")
     rewritten.add_argument("file")
     rewritten.add_argument("--models", type=Path, default=MODELS)
+    rewritten.add_argument("--adapter", type=Path)
     rewritten.add_argument("--base", action="store_true", help="Use the base model without the adapter")
     for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
@@ -55,15 +65,8 @@ def run(argv: list[str] | None = None) -> int:
     if args.command == "ask":
         feedback.answer(args.file)
         return 0
-    if args.command == "train":
-        from .train import train
-        print(f"strata: adapter saved in {train(args.replies, args.models, args.models / REWRITER, args.steps)}")
-        return 0
-    if args.command == "rewrite":
-        from .train import rewrite
-        text = Path(args.file).read_text(encoding="utf-8")
-        print(rewrite(text, args.models, None if args.base else args.models / REWRITER))
-        return 0
+    if args.command in ("distill", "train", "rewrite"):
+        return model_cmd(args)
     if args.command in ("harvest", "weights", "rescore"):
         return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
@@ -73,6 +76,23 @@ def run(argv: list[str] | None = None) -> int:
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}
     return fixed(args, reply, limits) if args.command == "fix" else checked(args, reply, limits)
+
+
+def model_cmd(args) -> int:
+    if args.command == "distill":
+        from .gemma import distill
+        print(json.dumps(distill(args.excerpts, args.edits, args.out, args.gemma, limit=args.limit, attempts=args.attempts)))
+        return 0
+    if args.command == "train":
+        from .train import train
+        out = args.out or (args.models / REWRITER_SFT)
+        print(f"strata: adapter saved in {train([args.edits, args.synth], args.models, out, args.epochs)}")
+        return 0
+    from .train import rewrite
+    text = Path(args.file).read_text(encoding="utf-8")
+    adapter = None if args.base else (args.adapter or (args.models / REWRITER_SFT))
+    print(rewrite(text, args.models, adapter))
+    return 0
 
 
 def learned(args) -> int:

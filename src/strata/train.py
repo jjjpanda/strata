@@ -1,25 +1,29 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from .constants import (
     BASE_MODEL,
-    EMBEDDER,
     HELD_OUT,
     LIMITS,
     LORA,
-    MEANING_FLOOR,
-    MEANING_PENALTY,
-    TRAIN_ARGS,
+    MAX_NEW_TOKENS,
+    SFT_ARGS,
+    SFT_EPOCHS,
     TRAIN_MAX_WORDS,
 )
+from .harvest import records
 from .score import score
 from .text import words
 from .tree import Parser
-from .weights import load as load_weights
 
-ASK = ("Rewrite this reply so a busy person can read it fast. Keep every fact, step, name and number. "
-       "Use short lines and plain words. Return only the rewrite.\n\n{text}")
+ASK = (
+    "Rewrite this text so a busy reader can scan it fast. "
+    "Use short lines, steps, or bullets. "
+    "Cut filler while keeping key facts, paths, numbers, caveats, and next actions. "
+    "Return only the rewrite.\n\n{text}"
+)
 
 
 def held_out(session: str) -> bool:
@@ -38,56 +42,62 @@ def failing(path: Path, held: bool = False, parser: Parser | None = None) -> lis
     return out
 
 
-def chunks(text: str) -> list[str]:
-    return [part.strip() for part in text.split("\n\n") if part.strip()] or [text]
+def pairs(sources: list[Path]) -> list[tuple[str, str]]:
+    seen, out = set(), []
+    for path in sources:
+        if not path.exists():
+            continue
+        for row in records(path):
+            src, dst = row.get("original", ""), row.get("edited", "")
+            key = row.get("id") or src
+            if key in seen or row.get("skipped") or not row.get("kept", True) or not src.strip() or not dst.strip():
+                continue
+            seen.add(key)
+            out.append((src, dst))
+    return out
 
 
-def kept(embed, original: str, rewrite: str) -> float:
-    before, after = embed(chunks(original)), embed(chunks(rewrite or " "))
-    return float((before @ after.T).max(axis=1).mean())
+def prompt_text(tokenizer, text: str) -> str:
+    return tokenizer.apply_chat_template(
+        [{"role": "user", "content": ASK.format(text=text)}],
+        add_generation_prompt=True,
+        tokenize=False,
+        enable_thinking=False,
+    )
 
 
-def reward(rewrite: str, meaning: float, parser: Parser, weights: dict) -> float:
-    return -score(rewrite, parser=parser, weights=weights)["loss"] - MEANING_PENALTY * max(0.0, MEANING_FLOOR - meaning)
+def sft_examples(rows: list[tuple[str, str]], tokenizer) -> list[dict]:
+    return [{"prompt": prompt_text(tokenizer, src), "completion": dst} for src, dst in rows]
 
 
-def rewards(embed, parser: Parser, weights: dict):
-    def judge(completions, original, **_) -> list[float]:
-        texts = [c[-1]["content"] if isinstance(c, list) else c for c in completions]
-        return [reward(t, kept(embed, o, t), parser, weights) for t, o in zip(texts, original)]
-    return judge
-
-
-def examples(rows: list[dict]) -> list[dict]:
-    return [{"prompt": [{"role": "user", "content": ASK.format(text=r["text"])}], "original": r["text"]} for r in rows]
-
-
-def train(replies: Path, models: Path, out: Path, steps: int) -> Path:
+def train(sources: list[Path], models: Path, out: Path, epochs: int = SFT_EPOCHS) -> Path:
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from datasets import Dataset
     from peft import LoraConfig
-    from sentence_transformers import SentenceTransformer
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    from trl import GRPOConfig, GRPOTrainer
+    from trl import SFTConfig, SFTTrainer
 
-    embedder = SentenceTransformer(str(models / EMBEDDER), device="cpu")
-
-    def embed(texts: list[str]):
-        return embedder.encode(texts, normalize_embeddings=True)
-
-    config = GRPOConfig(output_dir=str(out), max_steps=steps, **TRAIN_ARGS)
+    rows = pairs(sources)
+    if not rows:
+        raise ValueError("no training pairs")
     base = str(models / BASE_MODEL)
+    tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, dtype="bfloat16")
-    parser = Parser()
-    trainer = GRPOTrainer(model=model, args=config, processing_class=AutoTokenizer.from_pretrained(base),
-                          reward_funcs=rewards(embed, parser, load_weights()),
-                          train_dataset=Dataset.from_list(examples(failing(replies, parser=parser))),
-                          peft_config=LoraConfig(**LORA))
+    config = SFTConfig(output_dir=str(out), num_train_epochs=epochs, **SFT_ARGS)
+    trainer = SFTTrainer(
+        model=model,
+        args=config,
+        processing_class=tokenizer,
+        train_dataset=Dataset.from_list(sft_examples(rows, tokenizer)),
+        peft_config=LoraConfig(**LORA),
+    )
     trainer.train()
     trainer.save_model(str(out))
     return out
 
 
 def rewrite(text: str, models: Path, adapter: Path | None) -> str:
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -95,8 +105,6 @@ def rewrite(text: str, models: Path, adapter: Path | None) -> str:
     tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, dtype="bfloat16", device_map="cuda")
     model = PeftModel.from_pretrained(model, str(adapter)) if adapter else model
-    prompt = tokenizer.apply_chat_template(examples([{"text": text}])[0]["prompt"], add_generation_prompt=True,
-                                           tokenize=False, **TRAIN_ARGS["chat_template_kwargs"])
-    ids = tokenizer(prompt, return_tensors="pt").to(model.device)
-    out = model.generate(**ids, max_new_tokens=TRAIN_ARGS["max_completion_length"], do_sample=False)
+    ids = tokenizer(prompt_text(tokenizer, text), return_tensors="pt").to(model.device)
+    out = model.generate(**ids, max_new_tokens=MAX_NEW_TOKENS, do_sample=False)
     return tokenizer.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True).strip()

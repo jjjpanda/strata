@@ -484,32 +484,80 @@ def test_gemma_draft_and_lost(monkeypatch):
         return FakeResponse("  concise reply  " if len(calls) == 1 else "  - missing detail  ")
 
     monkeypatch.setattr(gemma.urllib.request, "urlopen", fake_urlopen)
-    assert gemma.draft("long text", url="http://127.0.0.1:11400/", model="test-model") == "concise reply"
+    assert gemma.draft("long text", url="http://127.0.0.1:11400/", model="test-model", examples=[("ex1", "out1")]) == "concise reply"
     assert gemma.lost("long text", "concise reply", url="http://127.0.0.1:11400", model="test-model") == "- missing detail"
     assert calls[0][0] == "http://127.0.0.1:11400/v1/chat/completions"
     assert calls[0][1]["model"] == "test-model"
     assert calls[0][1]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert calls[0][1]["messages"][1]["content"] == "long text"
+    assert [(m["role"], m["content"]) for m in calls[0][1]["messages"][1:]] == [
+        ("user", "ex1"), ("assistant", "out1"), ("user", "long text"),
+    ]
     assert "Original:\nlong text\n\nRewrite:\nconcise reply" == calls[1][1]["messages"][1]["content"]
 
 
-def test_train_reward_prefers_short_lines_that_keep_meaning(parser):
+def test_gemma_demos_and_distill(tmp_path, parser, monkeypatch):
+    excerpts, edits, out = tmp_path / "excerpts.jsonl", tmp_path / "edits.jsonl", tmp_path / "synth.jsonl"
+    write(edits, [
+        {"id": "d1", "original": "Long one.", "edited": "Short one.", "skipped": False},
+        {"id": "d2", "original": "Skip me.", "edited": "Nope.", "skipped": True},
+    ])
+    write(excerpts, [
+        {"id": "d1", "source": "claude", "text": "Long one."},
+        {"id": "x1", "source": "claude", "text": "Run the test, and if it fails, check the log."},
+        {"id": "x2", "source": "codex", "text": "Wait until the build completes before checking logs."},
+    ])
+    assert gemma.demos(edits) == [("Long one.", "Short one.")]
+    replies = {
+        "x1": [
+            "Run the test, and if it fails, check the log.",
+            "Run the test.\nIf it fails -> check the log.",
+        ],
+        "x2": ["Check the logs after the build."],
+    }
+
+    def fake_draft(text, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL, examples=()):
+        assert examples == [("Long one.", "Short one.")]
+        return replies["x1"][0] if "Run the test" in text else replies["x2"][0]
+
+    def fake_revise(text, candidate, feedback, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL, examples=()):
+        assert "line_ideas" in feedback
+        return replies["x1"][1]
+
+    def fake_lost(original, rewrite, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
+        return "None." if "Run the test" in original else "- Missing build timing detail."
+
+    monkeypatch.setattr(gemma, "draft", fake_draft)
+    monkeypatch.setattr(gemma, "revise", fake_revise)
+    monkeypatch.setattr(gemma, "lost", fake_lost)
+    summary = gemma.distill(excerpts, edits, out, parser=parser)
+    assert summary == {"processed": 2, "kept": 1, "passed": 2}
+    saved = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [(r["id"], r["kept"], r["passed"]) for r in saved] == [("x1", True, True), ("x2", False, True)]
+    assert gemma.distill(excerpts, edits, out, parser=parser) == {"processed": 0, "kept": 0, "passed": 0}
+
+
+def test_train_pairs_and_sft_examples(tmp_path):
     from strata import train
-    wall = "We rerun the whole build on the main machine every night so that the team sees the result in the morning."
-    tidy = "We rerun the build every night.\nThe team sees the result in the morning."
-    assert train.reward(tidy, 0.9, parser, {}) > train.reward(wall, 0.9, parser, {})
-    assert train.reward(tidy, 0.3, parser, {}) < train.reward(wall, 0.9, parser, {})
+    edits, synth = tmp_path / "edits.jsonl", tmp_path / "synth.jsonl"
+    write(edits, [
+        {"id": "a", "original": "Orig A", "edited": "Human A", "skipped": False},
+        {"id": "b", "original": "Orig B", "edited": "Skip B", "skipped": True},
+    ])
+    write(synth, [
+        {"id": "a", "original": "Orig A", "edited": "Synth A", "kept": True},
+        {"id": "c", "original": "Orig C", "edited": "Synth C", "kept": False},
+        {"id": "d", "original": "Orig D", "edited": "Synth D", "kept": True},
+    ])
+    rows = train.pairs([edits, synth])
+    assert rows == [("Orig A", "Human A"), ("Orig D", "Synth D")]
 
+    class FakeTokenizer:
+        def apply_chat_template(self, msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False):
+            assert add_generation_prompt and not tokenize and not enable_thinking
+            return f"PROMPT:{msgs[0]['content']}"
 
-def test_train_meaning_matches_each_original_chunk():
-    from strata import train
-    vectors = {"a": [1.0, 0.0], "b": [0.0, 1.0], " ": [0.0, 0.0]}
-
-    def embed(texts):
-        import numpy
-        return numpy.array([vectors[t] for t in texts])
-    assert train.kept(embed, "a\n\nb", "b\n\na") == 1
-    assert train.kept(embed, "a\n\nb", "a") == 0.5
+    built = train.sft_examples(rows, FakeTokenizer())
+    assert built[0]["completion"] == "Human A" and "Orig A" in built[0]["prompt"]
 
 
 def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path, parser):
@@ -521,7 +569,7 @@ def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path, parser)
     path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
     fit, held = train.failing(path, parser=parser), train.failing(path, held=True, parser=parser)
     assert len(fit) + len(held) == 200 and 0 < len(held) < 60
-    assert train.examples(fit)[0]["original"] == "Run the test, and if it fails, check the log."
+    assert fit[0]["text"] == "Run the test, and if it fails, check the log."
 
 
 def test_mid_clause_line_chopping_fails_while_clause_breaks_pass(parser):
