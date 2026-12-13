@@ -1,0 +1,23 @@
+{
+  "scoring_commit": "e3cf5f5",
+  "replies_rescored": 4973,
+  "failing_80_280_words": {
+    "total": 2469,
+    "claude": 1606,
+    "codex": 464,
+    "antigravity": 399
+  },
+  "picks_rescored": 94,
+  "labeled_picks": 74,
+  "weights": {
+    "reply_words": 1.7224,
+    "gap": 1.5022,
+    "breath_words": 1.4747,
+    "hard_words": 1.1742,
+    "idea_words": 1.1573,
+    "block_words": 1.0219,
+    "sentence_words": 0.6385,
+    "line_ideas": 0.1163,
+    "block_lines": -0.616
+  }
+}
