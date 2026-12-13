@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from . import feedback, picks, weights
-from .constants import MODELS, PICKS, REPLIES, REWRITER, TRAIN_STEPS, WEIGHTS
+from .constants import EDITS, EXCERPTS, GEMMA_URL, MODELS, PICKS, REPLIES, REWRITER, TRAIN_STEPS, WEIGHTS
 from .harvest import harvest, rescore
 from .score import LIMITS, report, score
 from .shape import fix
@@ -18,6 +18,9 @@ def build() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
     served.add_argument("--port", type=int, default=8765)
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
+    served.add_argument("--excerpts", type=Path, default=EXCERPTS)
+    served.add_argument("--edits", type=Path, default=EDITS)
+    served.add_argument("--gemma", default=GEMMA_URL)
     harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
     harvested.add_argument("--limit", type=int, help="Score at most this many new replies")
     harvested.add_argument("--out", type=Path, default=REPLIES)
@@ -65,7 +68,7 @@ def run(argv: list[str] | None = None) -> int:
         return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
     if args.command == "serve":
-        serve(args.port, prefs)
+        serve(args.port, prefs, args.excerpts, args.edits, args.gemma)
         return 0
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}

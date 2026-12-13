@@ -12,6 +12,7 @@ from strata import (
     constants,
     dialog,
     feedback,
+    gemma,
     harvest,
     picks,
     report,
@@ -21,7 +22,7 @@ from strata import (
 from strata.cli import run
 from strata.shape import fix
 from strata.text import blocks, lines
-from strata.web import Labels, analyze, handler
+from strata.web import Edits, analyze, handler
 from strata.weights import RULES, chances, features
 
 
@@ -426,22 +427,70 @@ def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
     assert heavy["loss"] - plain["loss"] == pytest.approx(2 * (excess + constants.LOSS_BELOW), abs=0.01)
 
 
-def test_label_routes(tmp_path, parser):
-    replies, log = tmp_path / "replies.jsonl", tmp_path / "picks.jsonl"
-    write(replies, [reply(f"a{n}", reply_words=100, gap=n) for n in range(3)])
-    server = HTTPServer(("127.0.0.1", 0), handler({}, parser, Labels(replies, log)))
+def test_edit_routes(tmp_path, parser, monkeypatch):
+    excerpts, log = tmp_path / "excerpts.jsonl", tmp_path / "edits.jsonl"
+    write(excerpts, [
+        {"id": "e1", "source": "claude", "text": "Run the test, and if it fails, check the log."},
+        {"id": "e2", "source": "codex", "text": "All done."},
+    ])
+    monkeypatch.setattr(gemma, "draft", lambda text, url=constants.GEMMA_URL: f"short: {text}")
+    monkeypatch.setattr(gemma, "lost", lambda original, rewrite, url=constants.GEMMA_URL: "None.")
+    server = HTTPServer(("127.0.0.1", 0), handler({}, parser, Edits(excerpts, log, "http://127.0.0.1:9999")))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
     try:
-        assert b"Press 1, 2 or 3" in urlopen(f"{url}/label").read()
-        triple = json.loads(urlopen(f"{url}/triple").read())
-        ids = [r["id"] for r in triple["replies"]]
-        body = json.dumps({"axis": triple["axis"], "ids": ids, "chosen": ids[2]}).encode()
-        assert json.loads(urlopen(f"{url}/pick", body).read())["chosen"] == 2
-        assert json.loads(urlopen(f"{url}/triple").read()) == {}
+        assert b"Check lost" in urlopen(f"{url}/edit").read()
+        first = json.loads(urlopen(f"{url}/next").read())
+        assert (first["id"], first["done"], first["total"]) == ("e1", 0, 2)
+        scored = json.loads(urlopen(f"{url}/score", first["text"].encode()).read())
+        assert not scored["passed"] and "FAIL" in scored["report"]
+        drafted = json.loads(urlopen(f"{url}/draft", json.dumps({"text": first["text"]}).encode()).read())
+        assert drafted["draft"] == f"short: {first['text']}"
+        lost = json.loads(urlopen(f"{url}/lost", json.dumps({"original": first["text"], "rewrite": "Run it."}).encode()).read())
+        assert lost["lost"] == "None."
+        saved = json.loads(urlopen(f"{url}/save", json.dumps({
+            "id": "e1", "source": "claude", "original": first["text"],
+            "draft": drafted["draft"], "edited": "Run it.", "lost": "None.", "skipped": False,
+        }).encode()).read())
+        assert saved["edited"] == "Run it." and not saved["skipped"]
+        second = json.loads(urlopen(f"{url}/next").read())
+        assert (second["id"], second["done"], second["total"]) == ("e2", 1, 2)
+        urlopen(f"{url}/save", json.dumps({"id": "e2", "original": second["text"], "skipped": True}).encode()).read()
+        assert json.loads(urlopen(f"{url}/next").read()) == {"done": 2, "total": 2}
     finally:
         server.shutdown()
-    assert picks.history(log)[0]["ids"] == ids
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [(r["id"], r["skipped"]) for r in rows] == [("e1", False), ("e2", True)]
+
+
+def test_gemma_draft_and_lost(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, content):
+            self.content = content
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": self.content}}]}).encode()
+
+    def fake_urlopen(request, timeout=0):
+        calls.append((request.full_url, json.loads(request.data.decode()), timeout))
+        return FakeResponse("  concise reply  " if len(calls) == 1 else "  - missing detail  ")
+
+    monkeypatch.setattr(gemma.urllib.request, "urlopen", fake_urlopen)
+    assert gemma.draft("long text", url="http://127.0.0.1:11400/", model="test-model") == "concise reply"
+    assert gemma.lost("long text", "concise reply", url="http://127.0.0.1:11400", model="test-model") == "- missing detail"
+    assert calls[0][0] == "http://127.0.0.1:11400/v1/chat/completions"
+    assert calls[0][1]["model"] == "test-model"
+    assert calls[0][1]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert calls[0][1]["messages"][1]["content"] == "long text"
+    assert "Original:\nlong text\n\nRewrite:\nconcise reply" == calls[1][1]["messages"][1]["content"]
 
 
 def test_train_reward_prefers_short_lines_that_keep_meaning(parser):
