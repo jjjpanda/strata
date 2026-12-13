@@ -545,7 +545,7 @@ def test_gemma_demos_and_distill(tmp_path, parser, monkeypatch):
 
     def fake_revise(candidate, result, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
         if "worker log" in candidate:
-            assert "Put one idea on each line" in gemma.issues(result)
+            assert "line_ideas 4/2" in gemma.issues(result)
             return good1
         return 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}'
 
@@ -564,6 +564,13 @@ def test_gemma_demos_and_distill(tmp_path, parser, monkeypatch):
         ("x3", False, True, "invalid rewrite"),
     ]
     assert gemma.distill(excerpts, edits, out, parser=parser) == {"processed": 0, "kept": 0, "passed": 0}
+    out2 = tmp_path / "synth2.jsonl"
+    monkeypatch.setattr(gemma, "revise", lambda c, r, **k: c + " and also more clauses and extra words")
+    monkeypatch.setattr(gemma, "lost", lambda o, r, **k: "None.")
+    lim_summary = gemma.distill(excerpts, edits, out2, parser=parser, limits={"line_ideas": 4})
+    assert lim_summary == {"processed": 3, "kept": 2, "passed": 3}
+    saved2 = [json.loads(line) for line in out2.read_text(encoding="utf-8").splitlines()]
+    assert saved2[0]["edited"] == bad1
 
 
 def test_train_pairs_and_sft_examples(tmp_path):

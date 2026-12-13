@@ -37,6 +37,7 @@ def build() -> argparse.ArgumentParser:
     distilled.add_argument("--gemma", default=GEMMA_URL)
     distilled.add_argument("--limit", type=int)
     distilled.add_argument("--attempts", type=int, default=3)
+    distilled.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
     trained = commands.add_parser("train", help="Train a LoRA SFT rewriter on human and distilled edits")
     trained.add_argument("--edits", type=Path, default=EDITS)
     trained.add_argument("--synth", type=Path, default=SYNTH)
@@ -81,7 +82,8 @@ def run(argv: list[str] | None = None) -> int:
 def model_cmd(args) -> int:
     if args.command == "distill":
         from .gemma import distill
-        print(json.dumps(distill(args.excerpts, args.edits, args.out, args.gemma, limit=args.limit, attempts=args.attempts)))
+        prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
+        print(json.dumps(distill(args.excerpts, args.edits, args.out, args.gemma, limit=args.limit, attempts=args.attempts, limits=prefs)))
         return 0
     if args.command == "train":
         from .train import train

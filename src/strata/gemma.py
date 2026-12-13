@@ -77,7 +77,8 @@ def issues(result: dict) -> str:
     lines = []
     for p in result["problems"]:
         where = "reply" if p["line"] is None else f"line {p['line']}"
-        lines.append(f"- {where} - {p['fix']}")
+        snippet = f' | "{p["text"]}"' if p.get("text") else ""
+        lines.append(f"- {where} ({p['rule']} {p['value']}/{p['limit']}): {p['fix']}{snippet}")
     return "\n".join(lines)
 
 
@@ -100,6 +101,14 @@ def sane(text: str, words_count: int, orig_words: int) -> bool:
     return words_count >= max(20, int(0.30 * orig_words)) and not text.lstrip().startswith(("FAIL", "PASS"))
 
 
+def better(cand: str, res: dict, best: str, best_res: dict, orig_words: int) -> bool:
+    if not sane(cand, res["words"], orig_words):
+        return False
+    if not sane(best, best_res["words"], orig_words):
+        return True
+    return (res["passed"], -res["loss"]) > (best_res["passed"], -best_res["loss"])
+
+
 def distill_row(
     row: dict,
     examples: list[tuple[str, str]],
@@ -107,31 +116,32 @@ def distill_row(
     model: str,
     attempts: int,
     parser: Parser,
+    limits: dict | None = None,
 ) -> dict:
-    orig_words = score(row["text"], parser=parser)["words"]
-    cand = draft(row["text"], url=url, model=model, examples=examples)
-    res = score(cand, parser=parser)
+    orig_words = score(row["text"], limits, parser=parser)["words"]
+    cand = best = draft(row["text"], url=url, model=model, examples=examples)
+    res = best_res = score(cand, limits, parser=parser)
     for _ in range(max(0, attempts - 1)):
-        if res["passed"] and sane(cand, res["words"], orig_words):
+        if best_res["passed"] and sane(best, best_res["words"], orig_words):
             break
-        nxt = revise(cand, res, url=url, model=model)
-        nxt_res = score(nxt, parser=parser)
-        if sane(nxt, nxt_res["words"], orig_words) or not sane(cand, res["words"], orig_words):
-            cand, res = nxt, nxt_res
-    valid = sane(cand, res["words"], orig_words)
-    lost_out = lost(row["text"], cand, url=url, model=model) if valid else "invalid rewrite"
+        cand = revise(cand, res, url=url, model=model)
+        res = score(cand, limits, parser=parser)
+        if better(cand, res, best, best_res, orig_words):
+            best, best_res = cand, res
+    valid = sane(best, best_res["words"], orig_words)
+    lost_out = lost(row["text"], best, url=url, model=model) if valid else "invalid rewrite"
     no_loss = lost_out.strip().lower().rstrip(".") == "none"
-    kept = bool(valid and res["passed"] and no_loss)
+    kept = bool(valid and best_res["passed"] and no_loss)
     return {
         "id": row["id"],
         "source": row.get("source", ""),
         "original": row["text"],
-        "edited": cand,
+        "edited": best,
         "lost": lost_out,
-        "passed": res["passed"],
+        "passed": best_res["passed"],
         "kept": kept,
-        "loss": res["loss"],
-        "words": res["words"],
+        "loss": best_res["loss"],
+        "words": best_res["words"],
     }
 
 
@@ -144,6 +154,7 @@ def distill(
     limit: int | None = None,
     attempts: int = 3,
     parser: Parser | None = None,
+    limits: dict | None = None,
 ) -> dict:
     examples = demos(edits)
     seen = {r.get("id") for path in (edits, out) if path.exists() for r in records(path)}
@@ -156,7 +167,7 @@ def distill(
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("a", encoding="utf-8") as sink:
             for index, row in enumerate(todo, 1):
-                entry = distill_row(row, examples, url, model, attempts, parser)
+                entry = distill_row(row, examples, url, model, attempts, parser, limits)
                 sink.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 sink.flush()
                 passed_count += int(entry["passed"])
