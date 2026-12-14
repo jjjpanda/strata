@@ -25,11 +25,14 @@
   button:hover:not(:disabled) { background: var(--hover); border-color: var(--pick); }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { border-color: var(--pick); color: var(--pick); }
-  textarea { width: 100%; min-height: 220px; flex: 1 1 auto; border: 1px solid var(--line); border-radius: 6px;
+  textarea { width: 100%; min-height: 150px; flex: 0 0 180px; border: 1px solid var(--line); border-radius: 6px;
              padding: 12px 14px; resize: vertical; background: var(--code); color: var(--ink);
              font: 14px/1.6 ui-monospace, monospace; outline: none; }
   textarea:focus { border-color: var(--pick); }
   .box { border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; background: var(--hover); }
+  details.score { padding: 6px 12px; }
+  details.score summary { cursor: pointer; font-size: 13px; }
+  details.score .detail { margin-top: 6px; }
   ul.problems { padding-left: 18px; margin: 6px 0 0; font-size: 13px; }
   ul.problems li { margin: 3px 0; }
   ul.problems code { color: var(--soft); }
@@ -49,7 +52,7 @@
 <main>
   <section id="left">
     <h2>Original</h2>
-    <div id="origScore" class="box soft"></div>
+    <details id="origScore" class="box score"><summary class="soft"></summary><div class="detail"></div></details>
     <div id="origText" class="md"></div>
   </section>
   <section id="right">
@@ -60,12 +63,16 @@
       <button id="btnSave" type="button" class="primary">Save</button>
       <span id="busy" class="soft"></span>
     </div>
+    <details id="guide" class="box score"><summary class="soft">Type or draft to see strata score.</summary><div class="detail"></div></details>
     <textarea id="editor" spellcheck="false" placeholder="Edit or click Draft..."></textarea>
-    <div id="guide" class="box soft">Type or draft to see strata score.</div>
     <div class="box">
-      <h2>Ideas lost</h2>
-      <div id="lostOut" class="md soft">Not checked yet.</div>
+      <h2>Preview</h2>
+      <div id="preview" class="md"></div>
     </div>
+    <details id="lostBox" class="box score">
+      <summary>Ideas lost <span id="lostBadge" class="soft">· not checked</span></summary>
+      <div id="lostOut" class="md soft detail">Not checked yet.</div>
+    </details>
   </section>
 </main>
 <script>
@@ -73,13 +80,19 @@ let current = null, lastDraft = "", lastLost = "", timer = null;
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const render = s => window.marked && window.DOMPurify ? DOMPurify.sanitize(marked.parse(s)) : `<pre>${esc(s)}</pre>`;
 
-function summaryHtml(r) {
+function badgeHtml(r) {
   const cls = r.passed ? "pass" : "fail";
   const head = `<span class="${cls}">${r.passed ? "PASS" : "FAIL"}</span> · ${r.words} words · loss ${r.loss}`;
-  if (!r.problems.length) return `${head}<div class="soft">No problems.</div>`;
+  if (!r.problems.length) return head;
+  const rules = [...new Set(r.problems.map(p => p.rule))].join(", ");
+  return `${head} · ${r.problems.length} issue${r.problems.length === 1 ? "" : "s"} (${esc(rules)})`;
+}
+
+function detailHtml(r) {
+  if (!r.problems.length) return '<div class="soft">No problems.</div>';
   const items = r.problems.map(p =>
     `<li><b>${p.line === null ? "reply" : "line " + p.line}</b> ${esc(p.rule)} <code>${p.value}/${p.limit}</code> ${esc(p.fix)}</li>`).join("");
-  return `${head}<ul class="problems">${items}</ul>`;
+  return `<ul class="problems">${items}</ul>`;
 }
 
 async function postJson(path, body) {
@@ -92,7 +105,12 @@ async function postJson(path, body) {
 async function scoreText(text, target) {
   const res = await fetch("/score", { method: "POST", body: text });
   const data = await res.json();
-  target.innerHTML = summaryHtml(data);
+  target.querySelector("summary").innerHTML = badgeHtml(data);
+  target.querySelector(".detail").innerHTML = detailHtml(data);
+}
+
+function updatePreview() {
+  preview.innerHTML = editor.value ? render(editor.value) : "";
 }
 
 function setActive(active) {
@@ -106,13 +124,20 @@ async function loadNext() {
   lastDraft = "";
   lastLost = "";
   busy.textContent = "";
+  origScore.open = false;
+  guide.open = false;
+  lostBox.open = false;
+  lostBadge.textContent = "· not checked";
   lostOut.innerHTML = '<span class="soft">Not checked yet.</span>';
   if (!current) {
     status.textContent = row.total ? `Done (${row.done}/${row.total})` : "No excerpts.";
-    origScore.textContent = "";
+    origScore.querySelector("summary").textContent = "";
+    origScore.querySelector(".detail").textContent = "";
     origText.innerHTML = '<p class="soft">No remaining excerpts.</p>';
     editor.value = "";
-    guide.textContent = "";
+    updatePreview();
+    guide.querySelector("summary").textContent = "";
+    guide.querySelector(".detail").textContent = "";
     setActive(false);
     return;
   }
@@ -120,6 +145,7 @@ async function loadNext() {
   status.textContent = `${row.done + 1} / ${row.total}${row.source ? " · " + row.source : ""}`;
   origText.innerHTML = render(row.text);
   editor.value = row.text;
+  updatePreview();
   scoreText(row.text, origScore);
   scoreText(editor.value, guide);
 }
@@ -132,6 +158,7 @@ btnDraft.onclick = async () => {
     const data = await postJson("/draft", { text: current.text });
     lastDraft = data.draft;
     editor.value = data.draft;
+    updatePreview();
     busy.textContent = "";
     scoreText(editor.value, guide);
   } catch (e) {
@@ -149,6 +176,8 @@ btnLost.onclick = async () => {
     const data = await postJson("/lost", { original: current.text, rewrite: editor.value });
     lastLost = data.lost;
     lostOut.innerHTML = render(data.lost);
+    lostBadge.textContent = "· checked";
+    lostBox.open = true;
     busy.textContent = "";
   } catch (e) {
     busy.textContent = e.message;
@@ -176,8 +205,16 @@ btnSkip.onclick = () => submit(true);
 btnSave.onclick = () => submit(false);
 
 editor.addEventListener("input", () => {
+  updatePreview();
   clearTimeout(timer);
   timer = setTimeout(() => { if (current) scoreText(editor.value, guide); }, 250);
+});
+
+editor.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && current) {
+    e.preventDefault();
+    submit(false);
+  }
 });
 
 loadNext();

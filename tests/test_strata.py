@@ -439,7 +439,8 @@ def test_edit_routes(tmp_path, parser, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
     try:
-        assert b"Check lost" in urlopen(f"{url}/edit").read()
+        html = urlopen(f"{url}/edit").read()
+        assert b"Check lost" in html and b'id="preview"' in html and b"<details" in html
         first = json.loads(urlopen(f"{url}/next").read())
         assert (first["id"], first["done"], first["total"]) == ("e1", 0, 2)
         scored = json.loads(urlopen(f"{url}/score", first["text"].encode()).read())
