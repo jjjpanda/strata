@@ -5,24 +5,26 @@ from http.server import HTTPServer
 from urllib.request import urlopen
 
 import pytest
-from strata.cli import run
-from strata.shape import fix
-from strata.text import blocks, lines
-from strata.web import analyze, handler
-from strata.weights import RULES, chances, features
 
 from strata import (
     LIMITS,
     Parser,
     constants,
+    coref,
     dialog,
     feedback,
     harvest,
+    macro,
     picks,
     report,
     score,
     weights,
 )
+from strata.cli import run
+from strata.shape import fix
+from strata.text import blocks, lines
+from strata.web import analyze, handler
+from strata.weights import RULES, chances, features
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +37,8 @@ def home(tmp_path, monkeypatch):
     for name in ("PREFS", "ASKED", "QUESTION", "ANSWERS"):
         monkeypatch.setattr(feedback, name, tmp_path / f"{name}.json")
     monkeypatch.setattr(constants, "WEIGHTS", tmp_path / "weights.json")
+    monkeypatch.setenv("STRATA_COREF_URL", "off")
+    monkeypatch.setattr(coref, "DEFAULT_STATE", tmp_path / "coref.json")
     return tmp_path
 
 
@@ -191,10 +195,24 @@ def test_ask_saves_one_question_an_hour(tmp_path, monkeypatch):
 
 
 def test_spans():
-    markdown = "# Title\n- **tests** `x`\n```\na = 1\n```"
+    markdown = (
+        "# Title\n"
+        "## See [docs](https://example.com) now\n"
+        "- **tests** `x`\n"
+        "- Check [guide](file:///C:/my%20docs/a.md) and [[Note]]\n"
+        "- Open [[Target|Alias]] here\n"
+        "Read [spaced](C:/my folder/file.py)\n"
+        "```\na = 1\n```"
+    )
     assert dialog.spans(markdown) == [
-        ("Title\n", "heading"), ("• ", "bullet"), ("tests", "bold"), (" ", ""), ("x", "code"), ("\n", ""),
-        ("a = 1\n", "code")]
+        ("Title\n", "heading"),
+        ("See ", "heading"), ("docs", "link"), (" now\n", "heading"),
+        ("• ", "bullet"), ("tests", "bold"), (" ", ""), ("x", "code"), ("\n", ""),
+        ("• ", "bullet"), ("Check ", ""), ("guide", "link"), (" and ", ""), ("Note", "link"), ("\n", ""),
+        ("• ", "bullet"), ("Open ", ""), ("Alias", "link"), (" here", ""), ("\n", ""),
+        ("Read ", ""), ("spaced", "link"), ("\n", ""),
+        ("a = 1\n", "code"),
+    ]
 
 
 def test_borderline():
@@ -281,10 +299,11 @@ def test_score_command_offers_the_fix(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["fixed"].startswith("- Run the test,\n")
 
 
-def test_page_analysis_has_trees_and_fix(parser):
+def test_page_analysis_has_trees_and_blocks(parser):
     result = analyze("Run the test, and if it fails, check the log.", {}, parser)
     assert [t["form"] for t in result["sentences"][0]["tokens"]][:2] == ["Run", "the"]
-    assert result["fixed_passed"] and not result["passed"]
+    assert not result["passed"] and "fixed" not in result
+    assert result["blocks"] and result["llm_feedback"].startswith("FAIL")
 
 
 def test_loss_keeps_falling_below_the_limits_and_grows_with_excess(parser, tmp_path, capsys):
@@ -455,7 +474,7 @@ def test_serve_routes(parser):
         assert b"Sentence diagrams" in html and b"/edit" not in html
         data = json.loads(urlopen(url, b"Run the test, and if it fails, check the log.").read())
         assert not data["passed"] and "FAIL" in data["report"]
-        assert data["fixed_passed"] and data["sentences"][0]["tokens"]
+        assert "fixed" not in data and data["blocks"] and data["sentences"][0]["tokens"]
     finally:
         server.shutdown()
 
@@ -520,3 +539,111 @@ def test_rescore_updates_cached_replies_and_picks(tmp_path, parser, capsys):
     saved_picks = [json.loads(line) for line in picks_path.read_text(encoding="utf-8").splitlines()]
     assert saved_replies[2]["values"]["line_ideas"] == 3
     assert saved_picks[0]["values"][2]["line_ideas"] == 3
+
+
+def test_macro_cleaning_guards_and_normalization():
+    text = "I checked `alpha.py` and `beta.py` on Jan 12, 2026. It failed."
+    a_start, a_end = text.index("`alpha.py`"), text.index("`alpha.py`") + len("`alpha.py`")
+    b_start, b_end = text.index("`beta.py`"), text.index("`beta.py`") + len("`beta.py`")
+    it_start, it_end = text.index("It"), text.index("It") + 2
+    j_start, j_end = text.index("Jan 12, 2026"), text.index("Jan 12, 2026") + len("Jan 12, 2026")
+    i_start, i_end = 0, 1
+    fake_coref = {
+        "clusters_char": [
+            [[i_start, i_end], [it_start, it_end]],
+            [[j_start, j_end], [j_start, j_end]],
+            [[a_start, a_end], [b_start, b_end], [it_start, it_end]],
+        ],
+        "clusters_str": [
+            ["I", "It"],
+            ["Jan 12, 2026", "Jan 12, 2026"],
+            ["`alpha.py`", "`beta.py`", "It"],
+        ],
+    }
+    cleaned = macro.clean_clusters(text, fake_coref)
+    assert len(cleaned) == 2
+    assert cleaned[0][0]["code"] == "`alpha.py`"
+    assert [m["norm"] for m in cleaned[1]] == ["`beta.py`", "it"]
+    assert macro.norm_hyphen("fast - coref") == "fast-coref"
+
+
+def test_macro_ud_fallback_shell_nouns_and_chop_resistance(parser):
+    dense = (
+        "Alice built the auth module.\n"
+        "Bob wrote the billing service.\n"
+        "Carol tested the gateway router.\n"
+        "Alice deleted the auth module while Bob saved the billing service and Carol closed the gateway router.\n"
+        "This thing takes time and one way fixes the issue."
+    )
+    chopped = (
+        "Alice built\nthe auth module.\n"
+        "Bob wrote\nthe billing service.\n"
+        "Carol tested\nthe gateway router.\n"
+        "Alice deleted\nthe auth module while Bob saved\nthe billing service and Carol closed\nthe gateway router."
+    )
+    res_dense = score(dense, parser=parser)
+    res_chop = score(chopped, parser=parser)
+    assert res_dense["macro"]["source"] == "ud"
+    assert res_dense["macro"]["peak_live"] >= 3
+    assert "thing" not in {t["label"] for t in res_dense["macro"]["topics"]}
+    assert res_chop["macro"]["peak_live"] >= res_dense["macro"]["peak_live"]
+
+
+def test_macro_mock_coref_server_and_report_detail(parser):
+    text = (
+        "Alpha service handles auth.\n"
+        "Beta worker runs jobs.\n"
+        "Gamma proxy routes traffic.\n"
+        "Delta cache stores tokens.\n"
+        "Epsilon queue buffers tasks.\n"
+        "It retries Alpha, Beta, Gamma, Delta, and Epsilon."
+    )
+
+    class MockModel:
+        def predict(self, texts, max_tokens_in_batch=5000):
+            class Pred:
+                def get_clusters(self, as_strings=True):
+                    if as_strings:
+                        return [["Alpha", "Alpha"], ["Beta", "Beta"], ["Gamma", "Gamma"], ["Delta", "Delta"], ["Epsilon", "Epsilon"]]
+                    pairs = []
+                    for word in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
+                        p1 = text.index(word)
+                        p2 = text.index(word, p1 + 1)
+                        pairs.append([[p1, p1 + len(word)], [p2, p2 + len(word)]])
+                    return pairs
+
+            return [Pred()]
+
+    server = HTTPServer(("127.0.0.1", 0), coref.make_handler(MockModel()))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/coref"
+    try:
+        res = score(text, parser=parser, coref_url=url)
+    finally:
+        server.shutdown()
+    assert res["macro"]["source"] == "hybrid"
+    assert res["macro"]["peak_live"] >= 5
+    assert "peak_live" in rules(res)
+    detailed = report(res, detail=True)
+    assert "macro [hybrid]" in detailed
+    assert res["macro"]["peak_topics"][0] in detailed
+
+
+def test_cli_peak_live_override_and_web_analyze(tmp_path, capsys, parser):
+    text = (
+        "Alpha starts.\nBeta starts.\nGamma starts.\n"
+        "Alpha ends, Beta ends, Gamma ends."
+    )
+    sample = tmp_path / "sample.md"
+    sample.write_text(text, encoding="utf-8")
+    code = run(["score", str(sample), "--peak-live", "2"])
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["limits"]["peak_live"] == 2
+    assert "peak_live" in {p["rule"] for p in out["problems"]}
+    web_res = analyze(text, {}, parser)
+    assert web_res["llm_feedback"] == report(web_res, False)
+    assert web_res["report"] == report(web_res, True)
+    assert "macro" in web_res
+    assert "live" in web_res["macro"] and "clauses" in web_res["macro"] and web_res["blocks"]
+

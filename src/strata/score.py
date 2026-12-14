@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from . import coref, macro
 from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS, LOSS_BELOW
 from .text import Unit, blocks, lines, units, words
 from .tree import Parser, Token, Tree
@@ -117,22 +118,35 @@ def loss(flag: Flags, weights: dict) -> float:
     return round(excess + LOSS_BELOW * below, 3)
 
 
-def score(markdown: str, limits: dict | None = None, parser: Parser | None = None, weights: dict | None = None) -> dict:
+def score(
+    markdown: str,
+    limits: dict | None = None,
+    parser: Parser | None = None,
+    weights: dict | None = None,
+    coref_url: str | None = None,
+    coref_data: dict | None = None,
+) -> dict:
     weights = load_weights() if weights is None else weights
     limits = {key: int(value) if isinstance(LIMITS.get(key), int) and float(value).is_integer() else value
               for key, value in {**LIMITS, **(limits or {})}.items()}
     parsed = lines(markdown)
     parsed_units = units(parsed)
     trees = (parser or Parser()).parse([u.text for u in parsed_units])
+    if coref_data is None and parsed_units:
+        coref_data = coref.predict(markdown, url=coref_url)
+    macro_res = macro.analyze(markdown, parsed_units, trees, coref_data, COMMON)
     grouped = [clause_groups(u, t) for u, t in zip(parsed_units, trees)]
     flag, every = Flags(limits), [w for line in parsed for w in words(line.text)]
     share = whole(flag, every, trees)
     sentences = [sentence(flag, u, t, groups) for u, t, (groups, _) in zip(parsed_units, trees, grouped)]
     line_ideas(flag, group_ideas(parsed_units, trees, grouped), trees, every)
     block_sizes(flag, parsed)
+    names = ", ".join(macro_res["peak_topics"][:6])
+    fix_text = f"{macro_res['peak_live']} topics open at once ({names}). Finish one before starting another, or cut side threads."
+    flag("peak_live", macro_res["peak_line"], macro_res["peak_live"], fix_text)
     flag.problems.sort(key=lambda p: -p["severity"])
     return {"passed": not flag.problems, "loss": loss(flag, weights), "limits": limits, "defaults": LIMITS, "words": len(every),
-            "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems}
+            "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems, "macro": macro_res}
 
 
 def shown(value):
@@ -149,5 +163,9 @@ def report(result: dict, detail: bool = False) -> str:
     for p in result["problems"]:
         rows += ["", f"{'reply' if p['line'] is None else 'line ' + str(p['line'])}: {p['rule']} {shown(p['value'])}/{p['limit']}. {p['fix']}"]
         rows += [s["diagram"] for s in result["sentences"] if p["text"] and (s["line"], s["text"]) == (p["line"], p["text"])][:1]
+    macro_res = result.get("macro", {})
+    if macro_res.get("topics_count"):
+        spans = ", ".join(f"{tp['label']} (L{tp['first_line']}-L{tp['last_line']})" for tp in macro_res["topics"])
+        rows += ["", f"macro [{macro_res['source']}] peak_live={macro_res['peak_live']} topic_jump={macro_res['topic_jump']}: {spans}"]
     rows += ["", f"limits {json.dumps(result['limits'])}", f"defaults {json.dumps(result['defaults'])}"]
     return "\n".join(rows)

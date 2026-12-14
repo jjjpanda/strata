@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from .score import report, score
-from .shape import fix
+from .text import blocks, lines, words
 from .tree import Parser
 
 PAGE = Path(__file__).with_name("web.html")
@@ -14,9 +14,17 @@ def analyze(text: str, limits: dict, parser: Parser) -> dict:
     trees = parser.parse([s["text"] for s in result["sentences"]])
     for sentence, tree in zip(result["sentences"], trees):
         sentence["tokens"] = [{"form": t.form, "head": t.head, "rel": t.rel, "upos": t.upos} for t in tree.tokens]
-    fixed = fix(text, limits, parser)
-    return {**result, "report": report(result, True), "fixed": fixed,
-            "fixed_passed": score(fixed, limits, parser)["passed"]}
+    doc_blocks = [
+        {
+            "start": b[0].number,
+            "end": b[-1].number,
+            "lines": len(b),
+            "words": sum(len(words(ln.text)) for ln in b),
+            "kind": b[0].kind,
+        }
+        for b in blocks(lines(text))
+    ]
+    return {**result, "blocks": doc_blocks, "llm_feedback": report(result, False), "report": report(result, True)}
 
 
 def handler(limits: dict, parser: Parser):

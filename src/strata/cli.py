@@ -3,8 +3,8 @@ import json
 import sys
 from pathlib import Path
 
-from . import feedback, picks, weights
-from .constants import PICKS, REPLIES, WEIGHTS
+from . import coref, feedback, picks, weights
+from .constants import COREF_PORT, PICKS, REPLIES, WEIGHTS
 from .harvest import harvest, rescore
 from .score import LIMITS, report, score
 from .shape import fix
@@ -18,6 +18,8 @@ def build() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
     served.add_argument("--port", type=int, default=8765)
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
+    corefed = commands.add_parser("coref", help="Run the optional local fastcoref daemon")
+    corefed.add_argument("--port", type=int, default=COREF_PORT)
     harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
     harvested.add_argument("--limit", type=int, help="Score at most this many new replies")
     harvested.add_argument("--out", type=Path, default=REPLIES)
@@ -43,6 +45,9 @@ def run(argv: list[str] | None = None) -> int:
     args = build().parse_args(argv)
     if args.command == "ask":
         feedback.answer(args.file)
+        return 0
+    if args.command == "coref":
+        coref.serve(args.port)
         return 0
     if args.command in ("harvest", "weights", "rescore"):
         return learned(args)

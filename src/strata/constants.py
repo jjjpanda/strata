@@ -10,6 +10,7 @@ LIMITS = {
     "gap": 22,
     "block_words": 61,
     "block_lines": 4,
+    "peak_live": 4,
 }
 HARD_SYLLABLES = 3
 HARD_EXAMPLES = 5
@@ -41,3 +42,5 @@ FIT_STEPS = 2000
 FIT_RATE = 0.1
 FIT_PULL = 0.01
 LOSS_BELOW = 0.1
+COREF_PORT = 8766
+COREF_STATE = HOME / "strata-coref.json"
