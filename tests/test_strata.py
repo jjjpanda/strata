@@ -5,6 +5,11 @@ from http.server import HTTPServer
 from urllib.request import urlopen
 
 import pytest
+from strata.cli import run
+from strata.shape import fix
+from strata.text import blocks, lines
+from strata.web import analyze, handler
+from strata.weights import RULES, chances, features
 
 from strata import (
     LIMITS,
@@ -12,18 +17,12 @@ from strata import (
     constants,
     dialog,
     feedback,
-    gemma,
     harvest,
     picks,
     report,
     score,
     weights,
 )
-from strata.cli import run
-from strata.shape import fix
-from strata.text import blocks, lines
-from strata.web import Edits, analyze, handler
-from strata.weights import RULES, chances, features
 
 
 @pytest.fixture(scope="module")
@@ -70,6 +69,26 @@ def test_code_and_drawings_are_breaks():
     assert parsed[-1].text == "item code link"
     code = "```\nresult = run(args, timeout=30)\nfor name in sorted(names): print(name)\nuser.profile.update(name, email, phone, city, zip)\n```"
     assert all(line.kind == "break" for line in lines(code))
+
+
+def test_spaced_markdown_links_keep_label_only():
+    assert lines("Reused [oven ssl cert.md](doc/notes/kanban/tasks/oven ssl cert.md) here.")[0].text == "Reused oven ssl cert.md here."
+
+
+def test_shell_blocks_are_breaks_while_prose_stays_prose():
+    shell_block = (
+        "```sh\n"
+        "sudo apt update && sudo apt install -y openssh-server\n"
+        "mkdir -p ~/.ssh\n"
+        "chmod 700 ~/.ssh\n"
+        "printf '%s\\n' 'ssh-ed25519 AAAA key' >> ~/.ssh/authorized_keys\n"
+        "sudo systemctl start ssh\n"
+        "cat /etc/ssh/ssh_host_ed25519_key.pub\n"
+        "```"
+    )
+    assert all(line.kind == "break" for line in lines(shell_block))
+    prose_block = "```\nA knee-length dress ... worn in climbing poses today so we check it carefully.\n```"
+    assert lines(prose_block)[1].kind == "prose"
 
 
 def test_wikilinks_and_data_lines():
@@ -427,187 +446,18 @@ def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
     assert heavy["loss"] - plain["loss"] == pytest.approx(2 * (excess + constants.LOSS_BELOW), abs=0.01)
 
 
-def test_edit_routes(tmp_path, parser, monkeypatch):
-    excerpts, log = tmp_path / "excerpts.jsonl", tmp_path / "edits.jsonl"
-    write(excerpts, [
-        {"id": "e1", "source": "claude", "text": "Run the test, and if it fails, check the log."},
-        {"id": "e2", "source": "codex", "text": "All done."},
-    ])
-    monkeypatch.setattr(gemma, "draft", lambda text, url=constants.GEMMA_URL: f"short: {text}")
-    monkeypatch.setattr(gemma, "lost", lambda original, rewrite, url=constants.GEMMA_URL: "None.")
-    server = HTTPServer(("127.0.0.1", 0), handler({}, parser, Edits(excerpts, log, "http://127.0.0.1:9999")))
+def test_serve_routes(parser):
+    server = HTTPServer(("127.0.0.1", 0), handler({}, parser))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
     try:
-        html = urlopen(f"{url}/edit").read()
-        assert b"Check lost" in html and b'id="preview"' in html and b"<details" in html
-        first = json.loads(urlopen(f"{url}/next").read())
-        assert (first["id"], first["done"], first["total"]) == ("e1", 0, 2)
-        scored = json.loads(urlopen(f"{url}/score", first["text"].encode()).read())
-        assert not scored["passed"] and "FAIL" in scored["report"]
-        drafted = json.loads(urlopen(f"{url}/draft", json.dumps({"text": first["text"]}).encode()).read())
-        assert drafted["draft"] == f"short: {first['text']}"
-        lost = json.loads(urlopen(f"{url}/lost", json.dumps({"original": first["text"], "rewrite": "Run it."}).encode()).read())
-        assert lost["lost"] == "None."
-        saved = json.loads(urlopen(f"{url}/save", json.dumps({
-            "id": "e1", "source": "claude", "original": first["text"],
-            "draft": drafted["draft"], "edited": "Run it.", "lost": "None.", "skipped": False,
-        }).encode()).read())
-        assert saved["edited"] == "Run it." and not saved["skipped"]
-        second = json.loads(urlopen(f"{url}/next").read())
-        assert (second["id"], second["done"], second["total"]) == ("e2", 1, 2)
-        urlopen(f"{url}/save", json.dumps({"id": "e2", "original": second["text"], "skipped": True}).encode()).read()
-        assert json.loads(urlopen(f"{url}/next").read()) == {"done": 2, "total": 2}
+        html = urlopen(f"{url}/").read()
+        assert b"Sentence diagrams" in html and b"/edit" not in html
+        data = json.loads(urlopen(url, b"Run the test, and if it fails, check the log.").read())
+        assert not data["passed"] and "FAIL" in data["report"]
+        assert data["fixed_passed"] and data["sentences"][0]["tokens"]
     finally:
         server.shutdown()
-    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert [(r["id"], r["skipped"]) for r in rows] == [("e1", False), ("e2", True)]
-
-
-def test_gemma_draft_and_lost(monkeypatch):
-    calls = []
-
-    class FakeResponse:
-        def __init__(self, content):
-            self.content = content
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return json.dumps({"choices": [{"message": {"content": self.content}}]}).encode()
-
-    def fake_urlopen(request, timeout=0):
-        calls.append((request.full_url, json.loads(request.data.decode()), timeout))
-        return FakeResponse("  concise reply  " if len(calls) == 1 else "  - missing detail  ")
-
-    monkeypatch.setattr(gemma.urllib.request, "urlopen", fake_urlopen)
-    assert gemma.draft("long text", url="http://127.0.0.1:11400/", model="test-model", examples=[("ex1", "out1")]) == "concise reply"
-    assert gemma.lost("long text", "concise reply", url="http://127.0.0.1:11400", model="test-model") == "- missing detail"
-    assert calls[0][0] == "http://127.0.0.1:11400/v1/chat/completions"
-    assert calls[0][1]["model"] == "test-model"
-    assert calls[0][1]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert [(m["role"], m["content"]) for m in calls[0][1]["messages"][1:]] == [
-        ("user", "ex1"), ("assistant", "out1"), ("user", "long text"),
-    ]
-    assert "Original:\nlong text\n\nRewrite:\nconcise reply" == calls[1][1]["messages"][1]["content"]
-
-
-def test_gemma_demos_and_distill(tmp_path, parser, monkeypatch):
-    excerpts, edits, out = tmp_path / "excerpts.jsonl", tmp_path / "edits.jsonl", tmp_path / "synth.jsonl"
-    write(edits, [
-        {"id": "d1", "original": "Long one.", "edited": "Short one.", "skipped": False},
-        {"id": "d2", "original": "Skip me.", "edited": "Nope.", "skipped": True},
-    ])
-    long1 = (
-        "Run the full test suite on the main box right now, and if it fails on any step, "
-        "check the worker log before restarting the service on the node."
-    )
-    long2 = (
-        "Wait until the container build finishes on the staging host before checking the startup logs "
-        "and opening a follow-up ticket for the remaining configuration fixes."
-    )
-    long3 = (
-        "Verify the database migration script against a snapshot of production rows before running "
-        "the automated rollout across every region in the primary cluster today."
-    )
-    write(excerpts, [
-        {"id": "d1", "source": "claude", "text": "Long one."},
-        {"id": "x1", "source": "claude", "text": long1},
-        {"id": "x2", "source": "codex", "text": long2},
-        {"id": "x3", "source": "antigravity", "text": long3},
-    ])
-    assert gemma.demos(edits) == [("Long one.", "Short one.")]
-    good1 = (
-        "Run the test suite on the main box.\n"
-        "If it fails -> check the worker log.\n"
-        "Then restart the service on the node."
-    )
-    bad1 = (
-        "Run the full test suite on the main box, and if it fails on any step, "
-        "check the worker log before restarting the service."
-    )
-    good2 = (
-        "Wait until the container build finishes on staging.\n"
-        "Then check the startup logs.\n"
-        "Open a ticket for the remaining configuration fixes."
-    )
-
-    def fake_draft(text, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL, examples=()):
-        assert examples == [("Long one.", "Short one.")]
-        if "worker log" in text:
-            return bad1
-        if "staging host" in text:
-            return good2
-        return 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}'
-
-    def fake_revise(candidate, result, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
-        if "worker log" in candidate:
-            assert "line_ideas 4/2" in gemma.issues(result)
-            return good1
-        return 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}'
-
-    def fake_lost(original, rewrite, url=constants.GEMMA_URL, model=constants.GEMMA_MODEL):
-        return "None." if "worker log" in original else "- Missing staging host detail."
-
-    monkeypatch.setattr(gemma, "draft", fake_draft)
-    monkeypatch.setattr(gemma, "revise", fake_revise)
-    monkeypatch.setattr(gemma, "lost", fake_lost)
-    summary = gemma.distill(excerpts, edits, out, parser=parser)
-    assert summary == {"processed": 3, "kept": 1, "passed": 3}
-    saved = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
-    assert [(r["id"], r["kept"], r["passed"], r["lost"]) for r in saved] == [
-        ("x1", True, True, "None."),
-        ("x2", False, True, "- Missing staging host detail."),
-        ("x3", False, True, "invalid rewrite"),
-    ]
-    assert gemma.distill(excerpts, edits, out, parser=parser) == {"processed": 0, "kept": 0, "passed": 0}
-    out2 = tmp_path / "synth2.jsonl"
-    monkeypatch.setattr(gemma, "revise", lambda c, r, **k: c + " and also more clauses and extra words")
-    monkeypatch.setattr(gemma, "lost", lambda o, r, **k: "None.")
-    lim_summary = gemma.distill(excerpts, edits, out2, parser=parser, limits={"line_ideas": 4})
-    assert lim_summary == {"processed": 3, "kept": 2, "passed": 3}
-    saved2 = [json.loads(line) for line in out2.read_text(encoding="utf-8").splitlines()]
-    assert saved2[0]["edited"] == bad1
-
-
-def test_train_pairs_and_sft_examples(tmp_path):
-    from strata import train
-    edits, synth = tmp_path / "edits.jsonl", tmp_path / "synth.jsonl"
-    write(edits, [
-        {"id": "a", "original": "Orig A", "edited": "Human A", "skipped": False},
-        {"id": "b", "original": "Orig B", "edited": "Skip B", "skipped": True},
-    ])
-    write(synth, [
-        {"id": "a", "original": "Orig A", "edited": "Synth A", "kept": True},
-        {"id": "c", "original": "Orig C", "edited": "Synth C", "kept": False},
-        {"id": "d", "original": "Orig D", "edited": "Synth D", "kept": True},
-    ])
-    rows = train.pairs([edits, synth])
-    assert rows == [("Orig A", "Human A"), ("Orig D", "Synth D")]
-
-    class FakeTokenizer:
-        def apply_chat_template(self, msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False):
-            assert add_generation_prompt and not tokenize and not enable_thinking
-            return f"PROMPT:{msgs[0]['content']}"
-
-    built = train.sft_examples(rows, FakeTokenizer())
-    assert built[0]["completion"] == "Human A" and "Orig A" in built[0]["prompt"]
-
-
-def test_train_rows_skip_held_out_sessions_and_passing_replies(tmp_path, parser):
-    from strata import train
-    sessions = [f"s{n}" for n in range(200)]
-    rows = [{"session": s, "text": "Run the test, and if it fails, check the log.", "values": {"line_ideas": 1}} for s in sessions]
-    rows.append({"session": "s0", "text": "Run it.", "values": {"line_ideas": 9}})
-    path = tmp_path / "replies.jsonl"
-    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-    fit, held = train.failing(path, parser=parser), train.failing(path, held=True, parser=parser)
-    assert len(fit) + len(held) == 200 and 0 < len(held) < 60
-    assert fit[0]["text"] == "Run the test, and if it fails, check the log."
 
 
 def test_mid_clause_line_chopping_fails_while_clause_breaks_pass(parser):

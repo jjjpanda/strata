@@ -34,12 +34,6 @@ TIMEOUT_MS = 5 * 60 * 1000
 REPLIES = HOME / "strata-replies.jsonl"
 PICKS = HOME / "strata-picks.jsonl"
 WEIGHTS = HOME / "strata-weights.json"
-EDITS = HOME / "strata-edits.jsonl"
-EXCERPTS = HOME / "strata-excerpts.jsonl"
-SYNTH = HOME / "strata-synth.jsonl"
-GEMMA_URL = "http://127.0.0.1:11400"
-GEMMA_MODEL = "gemma4-12b"
-GEMMA_TIMEOUT = 120
 MIN_WORDS = 20
 HOLD_BAND = 0.1
 TRIPLE_TRIES = 300
@@ -47,24 +41,3 @@ FIT_STEPS = 2000
 FIT_RATE = 0.1
 FIT_PULL = 0.01
 LOSS_BELOW = 0.1
-MODELS = HOME / "models"
-BASE_MODEL = "Qwen3.5-2B"
-REWRITER = "strata-rewriter"
-REWRITER_SFT = "strata-rewriter-sft"
-HELD_OUT = 10
-TRAIN_MAX_WORDS = 400
-MAX_NEW_TOKENS = 768
-SFT_EPOCHS = 3
-LORA = {"r": 16, "lora_alpha": 32, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
-SFT_ARGS = {
-    "per_device_train_batch_size": 2,
-    "gradient_accumulation_steps": 4,
-    "learning_rate": 2e-4,
-    "max_length": 1536,
-    "bf16": True,
-    "gradient_checkpointing": True,
-    "completion_only_loss": True,
-    "logging_steps": 5,
-    "save_strategy": "no",
-    "report_to": "none",
-}

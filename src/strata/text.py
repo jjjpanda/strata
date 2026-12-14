@@ -13,7 +13,7 @@ ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 QUOTE = re.compile(r"^\s*(?:>\s?)+")
 TREE = re.compile(r"^[\s│├└─┬┴┼┌┐┘╰╭|`'+\\-]*[│├└─┬┴┼┌┐┘╰╭][\s│├└─┬┴┼┌┐┘╰╭-]*")
-LINK = re.compile(r"!?\[([^\]]*)\]\((?:<[^>\n]*>|[^\s)]*)\)")
+LINK = re.compile(r"!?\[([^\]]*)\]\((?:<[^>\n]*>|[^\s)]*|[^)\n]*[/\\][^)\n]*\.[A-Za-z0-9]{1,8}(?:#[^\s)]*)?)\)")
 WIKI = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 DATA = re.compile(r"^\s*[\[{]\s*[\"{\[]")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -23,8 +23,10 @@ QUOTED = re.compile(r'"([^"]*\s[^"]*)"|“([^”]*\s[^”]*)”')
 ARROW = re.compile(r"\s*(?:->|→|=>|⇒|<-|←)\s*")
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S)")
 WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*|\d+(?:[.,]\d+)*%?")
-SYMBOLS = re.compile(r"[─-╿]+|[-+=|*_~#<>^/\\]{2,}")
-SIGN = re.compile(r"[={}\\]|\w\(|[);]\s*$|\w{2,}\.\w{2,}")
+SYMBOLS = re.compile(r"[─-╿]+|[-+=|*_~#<>^/\\]{3,}")
+SIGN = re.compile(
+    r"[={}\\]|\w\(|[);]\s*$|\w{2,}\.\w{2,}|&&|\|\||>>|(?<!\S)--?[A-Za-z][A-Za-z0-9-]*|[A-Za-z0-9]+_[A-Za-z0-9]+|~/|(?<!\S)/[A-Za-z0-9-]+|(?<!\S)\.[A-Za-z][A-Za-z0-9_-]+"
+)
 OPEN = re.compile(r"[({]\s*$")
 
 
