@@ -7,6 +7,11 @@ from .constants import TIMEOUT_MS
 from .text import LINK, WIKI
 
 BG, PANEL, BORDER, FG, ACCENT, MUTED = "#18181b", "#27272a", "#3f3f46", "#f4f4f5", "#38bdf8", "#a1a1aa"
+BUTTONS = (
+    ("Skip", None, PANEL, MUTED, BORDER, FG),
+    ("Bad", False, "#451a1a", "#fca5a5", "#7f1d1d", "#ffffff"),
+    ("Good", True, "#143a24", "#86efac", "#166534", "#ffffff"),
+)
 INLINE = re.compile(rf"\*\*([^*]+)\*\*|`([^`]+)`|{LINK.pattern}|{WIKI.pattern}")
 
 
@@ -94,7 +99,7 @@ def build_body(parent, root, markdown: str, prompt: str):
     import tkinter as tk
     from tkinter import font
 
-    size = max(13, root.winfo_screenheight() // 72)
+    size = min(max(11, root.winfo_screenheight() // 84), 13)
     family = font.nametofont("TkDefaultFont").actual("family")
     mono = font.nametofont("TkFixedFont").actual("family")
     fonts = {
@@ -189,15 +194,15 @@ def ask(markdown: str, prompt: str) -> bool | None:
 
     bar = tk.Frame(root, bg=BG)
     bar.pack(side="bottom", fill="x", padx=14, pady=(4, 12))
-    for name, value in (("Good", True), ("Bad", False), ("Skip", None)):
+    for name, value, bg, fg, active_bg, active_fg in BUTTONS:
         tk.Button(
             bar,
             text=name,
             command=lambda v=value: answer(v),
-            bg=PANEL,
-            fg=FG,
-            activebackground=BORDER,
-            activeforeground="#ffffff",
+            bg=bg,
+            fg=fg,
+            activebackground=active_bg,
+            activeforeground=active_fg,
             relief="flat",
             padx=16,
             pady=6,
