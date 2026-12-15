@@ -23,6 +23,7 @@ from strata import (
     weights,
 )
 from strata.cli import run
+from strata.markdown import spans
 from strata.shape import fix
 from strata.text import blocks, lines
 from strata.web import analyze, handler
@@ -206,7 +207,7 @@ def test_spans():
         "Read [spaced](C:/my folder/file.py)\n"
         "```\na = 1\n```"
     )
-    assert dialog.spans(markdown) == [
+    assert spans(markdown) == [
         ("Title", "heading"), ("\n", "heading"),
         ("See ", "heading"), ("docs", "link"), (" now", "heading"), ("\n", "heading"),
         ("• ", "bullet"), ("tests", "bold"), (" ", ""), ("x", "code"), ("\n", ""),
@@ -224,7 +225,7 @@ def test_spans_inline_and_blocks():
         "> Quoted **text**\n"
         "~~~\ncode\n~~~"
     )
-    assert dialog.spans(markdown) == [
+    assert spans(markdown) == [
         ("italic", "italic"), (" ", ""), ("under", "italic"), (" foo_bar_baz ", ""),
         ("bold", "bold"), (" ", ""), ("ubold", "bold"), (" ", ""),
         ("both", "bold_italic"), (" ", ""), ("strike", "strike"), (" ", ""),
@@ -252,7 +253,7 @@ def test_spans_inline_and_blocks():
     ("a\n    b", "a\nb\n"),
 ])
 def test_spans_layout(markdown, expected):
-    assert "".join(text for text, _ in dialog.spans(markdown)) == expected
+    assert "".join(text for text, _ in spans(markdown)) == expected
 
 
 def test_borderline():
