@@ -207,14 +207,52 @@ def test_spans():
         "```\na = 1\n```"
     )
     assert dialog.spans(markdown) == [
-        ("Title\n", "heading"),
-        ("See ", "heading"), ("docs", "link"), (" now\n", "heading"),
+        ("Title", "heading"), ("\n", "heading"),
+        ("See ", "heading"), ("docs", "link"), (" now", "heading"), ("\n", "heading"),
         ("• ", "bullet"), ("tests", "bold"), (" ", ""), ("x", "code"), ("\n", ""),
         ("• ", "bullet"), ("Check ", ""), ("guide", "link"), (" and ", ""), ("Note", "link"), ("\n", ""),
         ("• ", "bullet"), ("Open ", ""), ("Alias", "link"), (" here", ""), ("\n", ""),
-        ("Read ", ""), ("spaced", "link"), ("\n", ""),
+        ("  ", "bullet"), ("Read ", ""), ("spaced", "link"), ("\n", ""), ("\n", ""),
         ("a = 1\n", "code"),
     ]
+
+
+def test_spans_inline_and_blocks():
+    markdown = (
+        "*italic* _under_ foo_bar_baz **bold** __ubold__ ***both*** ~~strike~~ `inline_code()`\n"
+        "1. First item\n"
+        "> Quoted **text**\n"
+        "~~~\ncode\n~~~"
+    )
+    assert dialog.spans(markdown) == [
+        ("italic", "italic"), (" ", ""), ("under", "italic"), (" foo_bar_baz ", ""),
+        ("bold", "bold"), (" ", ""), ("ubold", "bold"), (" ", ""),
+        ("both", "bold_italic"), (" ", ""), ("strike", "strike"), (" ", ""),
+        ("inline_code()", "code"), ("\n", ""),
+        ("1. ", "bullet"), ("First item", ""), ("\n", ""), ("\n", ""),
+        ("│ ", "quote_bar"), ("Quoted ", "quote"), ("text", "bold"), ("\n", "quote"),
+        ("code\n", "code"),
+    ]
+
+
+@pytest.mark.parametrize("markdown, expected", [
+    ("- a\n  more\n\n  ```\n  x\n  y\n  ```\n  > q\n  > r", "• a\n  more\n  \n  x\n  y\n  │ q\n  │ r\n"),
+    ("10. a\n    - b\n      c", "10. a\n    • b\n      c\n"),
+    ("\n- a\n\n# H", "\n• a\n\nH\n"),
+    ("- a\n# H", "• a\n\nH\n"),
+    ("- a\n\n> q", "• a\n\n│ q\n"),
+    ("- a\n\n```\nx\n```", "• a\n\nx\n"),
+    ("100. a\n\n    x", "100. a\n\nx\n"),
+    ("- a\n\n---\n* b\n\n+ c\n\nd", "• a\n\n---\n• b\n\n• c\n\nd\n"),
+    ("> ```\n> x\n> ```\npara", "│ x\npara\n"),
+    ("> - a\n>\n> # H", "│ • a\n│ \n│ H\n"),
+    ("└ a\n  └ b\n    └ c", "└ a\n  └ b\n    └ c\n"),
+    ("  ├ a\n  │ └ b  \n  └ **c**\n    └ d\\\n      └ e", "├ a\n│ └ b\n└ c\n  └ d\n    └ e\n"),
+    ("- x\n  ├ a\n    └ b\n\n> y\n>   └ c", "• x\n  ├ a\n    └ b\n\n│ y\n│   └ c\n"),
+    ("a\n    b", "a\nb\n"),
+])
+def test_spans_layout(markdown, expected):
+    assert "".join(text for text, _ in dialog.spans(markdown)) == expected
 
 
 def test_borderline():

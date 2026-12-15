@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Score how hard an LLM reply is to read, from its layout and its grammar trees."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["ufal.udpipe==1.4.0.1"]
+dependencies = [
+    "mistune>=3.4.0",
+    "ufal.udpipe==1.4.0.1",
+]
 
 [project.scripts]
 strata = "strata.cli:main"

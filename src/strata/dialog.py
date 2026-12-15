@@ -3,8 +3,10 @@ import ctypes.wintypes
 import re
 import sys
 
+import mistune
+
 from .constants import TIMEOUT_MS
-from .text import LINK, WIKI
+from .text import LINK, TREE, WIKI
 
 BG, PANEL, BORDER, FG, ACCENT, MUTED = "#18181b", "#27272a", "#3f3f46", "#f4f4f5", "#38bdf8", "#a1a1aa"
 BUTTONS = (
@@ -12,54 +14,109 @@ BUTTONS = (
     ("Bad", False, "#451a1a", "#fca5a5", "#7f1d1d", "#ffffff"),
     ("Good", True, "#143a24", "#86efac", "#166534", "#ffffff"),
 )
-INLINE = re.compile(rf"\*\*([^*]+)\*\*|`([^`]+)`|{LINK.pattern}|{WIKI.pattern}")
+STYLES = {"strong": "bold", "emphasis": "italic", "strikethrough": "strike", "link": "link", "image": "link"}
+SPACED_LINK = r"(?=!?\[[^\[\]]*\]\([^()<\"\n]* [^()\n]*\))" + LINK.pattern
+TREE_BREAK = r"(?:\\| *)\n[ \t]+(?=" + TREE.pattern.removeprefix("^") + ")"
 
 
-def inline_spans(text: str, base: str = "") -> list[tuple[str, str]]:
-    out, pos = [], 0
-    for match in INLINE.finditer(text):
-        if match.start() > pos:
-            out.append((text[pos:match.start()], base))
-        g1, g2, g3, g4 = match.groups()
-        if g1:
-            out.append((g1, "bold"))
-        elif g2:
-            out.append((g2, "code"))
-        elif g3:
-            out.append((g3, "link"))
-        elif g4:
-            out.append((g4, "link"))
-        pos = match.end()
-    if pos < len(text):
-        out.append((text[pos:], base))
-    return out
+def parse_ref(inline, match, state) -> int:
+    ref = WIKI.fullmatch(match[0].lstrip("!")) or LINK.fullmatch(match[0])
+    state.append_token({"type": "link", "children": [{"type": "text", "raw": ref[1]}]})
+    return match.end()
+
+
+def parse_tree_break(inline, match, state) -> int:
+    state.append_token({"type": "softbreak"})
+    state.append_token({"type": "text", "raw": match[0].partition("\n")[2]})
+    return match.end()
+
+
+def dedent(tokens: list[dict]) -> None:
+    for token in tokens:
+        if text := token.get("text"):
+            indent = len(text) - len(text.lstrip(" "))
+            token["text"] = re.sub(rf"(?m)^ {{0,{indent}}}", "", text)
+        dedent(token.get("children", []))
+
+
+def trees(md) -> None:
+    md.inline.register("tree_break", TREE_BREAK, parse_tree_break, before="linebreak", start_chars=("\n", "\\"))
+    md.before_render_hooks.append(lambda _, state: dedent(state.tokens))
+
+
+def refs(md) -> None:
+    md.inline.register("ref", f"!?{WIKI.pattern}|{SPACED_LINK}", parse_ref, before="link", start_chars=("!", "["))
+
+
+PARSE = mistune.create_markdown(renderer=None, plugins=["strikethrough", refs, trees])
+
+
+def style(base: str, kind: str) -> str:
+    tag = STYLES.get(kind, base)
+    if base in ("link", "strike"):
+        return base
+    if {base, tag} in ({"bold", "italic"}, {"bold_italic", "bold"}, {"bold_italic", "italic"}):
+        return "bold_italic"
+    return tag
+
+
+def inline_spans(tokens: list[dict], base: str = ""):
+    for token in tokens:
+        kind = token["type"]
+        if "children" in token:
+            yield from inline_spans(token["children"], style(base, kind))
+        elif kind in ("softbreak", "linebreak"):
+            yield "\n", base
+        else:
+            yield token["raw"], "code" if kind == "codespan" else base
+
+
+def prefix_spans(parts, first: str, rest: str, prefix_tag: str):
+    prefix, fresh = first, True
+    for text, tag in parts:
+        for line in text.splitlines(keepends=True):
+            if fresh:
+                yield prefix, prefix_tag
+                prefix = rest
+            yield line, tag
+            fresh = line.endswith("\n")
+
+
+def list_spans(token: dict, base: str):
+    attrs = token["attrs"]
+    for number, item in enumerate(token["children"], attrs.get("start", 1)):
+        marker = f"{number}{token['bullet']} " if attrs["ordered"] else "• "
+        parts = block_spans(item["children"] or [{"type": "blank_line"}], base)
+        yield from prefix_spans(parts, marker, " " * len(marker), "bullet")
+
+
+def block_spans(tokens: list[dict], base: str = ""):
+    previous = ""
+    for token in tokens:
+        kind = token["type"]
+        if previous == "list" and kind != "blank_line":
+            yield "\n", base
+        previous = kind
+        if kind == "list":
+            yield from list_spans(token, base)
+        elif kind == "block_quote":
+            yield from prefix_spans(block_spans(token["children"], "quote"), "│ ", "│ ", "quote_bar")
+        elif "children" in token:
+            tag = "heading" if kind == "heading" else base
+            yield from inline_spans(token["children"], tag)
+            yield "\n", tag
+        elif kind == "blank_line":
+            yield "\n", base
+        elif kind == "thematic_break":
+            yield "---\n", base
+        else:
+            tag = "code" if kind == "block_code" else base
+            for line in token["raw"].splitlines() or [""]:
+                yield line + "\n", tag
 
 
 def spans(markdown: str) -> list[tuple[str, str]]:
-    out, fenced = [], False
-    for line in markdown.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            out.append((line + "\n", "code"))
-            continue
-        if heading := re.match(r"#{1,6}\s+(.*)", line):
-            parts = inline_spans(heading[1], "heading")
-            if parts and parts[-1][1] == "heading":
-                parts[-1] = (parts[-1][0] + "\n", "heading")
-            else:
-                parts.append(("\n", "heading"))
-            out.extend(parts)
-            continue
-        if bullet := re.match(r"(\s*)[-*+]\s+(.*)", line):
-            out.append((bullet[1] + "• ", "bullet"))
-            out.extend(inline_spans(bullet[2]))
-            out.append(("\n", ""))
-            continue
-        out.extend(inline_spans(line))
-        out.append(("\n", ""))
-    return out
+    return list(block_spans(PARSE(markdown)))
 
 
 def work_area(root) -> tuple[int, int, int, int]:
@@ -105,6 +162,8 @@ def build_body(parent, root, markdown: str, prompt: str):
     fonts = {
         "body": font.Font(family=family, size=size),
         "bold": font.Font(family=family, size=size, weight="bold"),
+        "italic": font.Font(family=family, size=size, slant="italic"),
+        "bold_italic": font.Font(family=family, size=size, weight="bold", slant="italic"),
         "heading": font.Font(family=family, size=size + 3, weight="bold"),
         "code": font.Font(family=mono, size=size),
     }
@@ -144,8 +203,13 @@ def build_body(parent, root, markdown: str, prompt: str):
     scroll.configure(command=text.yview)
     text.tag_configure("heading", font=fonts["heading"], foreground="#ffffff", spacing1=8, spacing3=4)
     text.tag_configure("bold", font=fonts["bold"], foreground="#ffffff")
+    text.tag_configure("italic", font=fonts["italic"])
+    text.tag_configure("bold_italic", font=fonts["bold_italic"], foreground="#ffffff")
+    text.tag_configure("strike", overstrike=True, foreground=MUTED)
     text.tag_configure("code", font=fonts["code"], background=PANEL, foreground="#ce9178")
     text.tag_configure("bullet", foreground=ACCENT)
+    text.tag_configure("quote_bar", foreground=ACCENT)
+    text.tag_configure("quote", foreground=MUTED)
     text.tag_configure("link", foreground=ACCENT, underline=True)
     for chunk, tag in spans(markdown):
         text.insert("end", chunk, tag or ())
