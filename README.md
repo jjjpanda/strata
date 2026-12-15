@@ -28,8 +28,8 @@ line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cac
   └ because the cache was cleared  (advcl)
   └ so we need to rerun it  (conj)
 
-limits {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
-defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4}
+limits {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4, "peak_live": 4}
+defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_words": 16, "line_ideas": 2, "idea_words": 7.0, "gap": 22, "block_words": 61, "block_lines": 4, "peak_live": 4}
 ```
 
 - `score` prints the full JSON, with a `fixed` reshape when it fails.
@@ -37,6 +37,8 @@ defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_
 - `serve` opens a local page: paste text, see problems, the reshape and a Reed-Kellogg diagram of each sentence.
 - `harvest` scores final replies from local Claude Code, Codex and Antigravity transcripts into `~/.agents/strata-replies.jsonl`. `--limit N` scores N more.
 - `weights` fits rule weights from saved picks into `~/.agents/strata-weights.json`. `loss` uses them.
+- `rescore` recomputes saved reply and pick values (`--replies`, `--picks`).
+- `coref` runs the optional local `fastcoref` daemon (`--port`, `--idle`). When `.venv-coref` or `fastcoref` is present, scoring non-empty text auto-starts it on `127.0.0.1:8766` (writing `~/.agents/strata-coref.json` and `.starting`); configured via `STRATA_COREF_URL`, `STRATA_COREF_PYTHON`, and `STRATA_COREF_IDLE`.
 - `--ask` asks you, at most once an hour, if a reply near a limit was good. Your answer tunes the limits in `~/.agents/prose.json`, or in the file given by `--prefs`.
 
 ![reply check popup](docs/popup.png)
