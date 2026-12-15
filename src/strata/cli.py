@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,7 +20,7 @@ def build() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
     served.add_argument("--port", type=int, default=8765)
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
-    corefed = commands.add_parser("coref", help="Run the optional local fastcoref daemon")
+    corefed = commands.add_parser("coref", help="Run the local fastcoref daemon")
     corefed.add_argument("--port", type=int, default=COREF_PORT)
     corefed.add_argument("--idle", type=float, default=None)
     harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
@@ -39,17 +41,28 @@ def build() -> argparse.ArgumentParser:
         command.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
         for key in LIMITS:
             command.add_argument(f"--{key.replace('_', '-')}", type=float, dest=key)
+    for name in ("check", "score", "fix", "loss", "serve", "harvest", "rescore"):
+        commands.choices[name].add_argument("--no-coref", action="store_true", help="Score without fastcoref")
     return parser
+
+
+def daemon(args) -> int:
+    python = coref.coref_python()
+    if python is None:
+        raise coref.CorefError(coref.MISSING)
+    idle = [] if args.idle is None else ["--idle", str(args.idle)]
+    return subprocess.call([python, coref.__file__, "--port", str(args.port), *idle])
 
 
 def run(argv: list[str] | None = None) -> int:
     args = build().parse_args(argv)
+    if getattr(args, "no_coref", False):
+        os.environ["STRATA_COREF_URL"] = "off"
     if args.command == "ask":
         feedback.answer(args.file)
         return 0
     if args.command == "coref":
-        coref.serve(args.port, idle_seconds=args.idle)
-        return 0
+        return daemon(args)
     if args.command in ("harvest", "weights", "rescore"):
         return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}

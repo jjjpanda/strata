@@ -1,8 +1,10 @@
+import hashlib
 import json
 import random
 import socket
 import threading
 import time
+import zipfile
 from http.server import HTTPServer
 from urllib.request import urlopen
 
@@ -718,7 +720,8 @@ def test_coref_idle_shutdown_cleans_state(tmp_path, monkeypatch):
     thread.join(timeout=3.0)
     assert not thread.is_alive()
     assert not state.exists()
-    assert coref.predict("Hello. The dog is brown. He barks.", state_path=state, auto_start=False) is None
+    with pytest.raises(coref.CorefError):
+        coref.predict("Hello. The dog is brown. He barks.", state_path=state, auto_start=False)
 
 
 def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
@@ -739,11 +742,12 @@ def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
             kwargs={"port": 0, "state_path": s_path, "idle_seconds": 0.3, "model": _mock_dog_model()},
             daemon=True,
         )
-        t.start()
+        threading.Timer(0.3, t.start).start()
         threads.append(t)
-        return type("Proc", (), {"poll": lambda self: None if t.is_alive() else 0})()
+        return type("Proc", (), {"poll": lambda self: None if t.ident is None or t.is_alive() else 0})()
 
     monkeypatch.setattr(coref, "_spawn_daemon", fake_spawn)
+    monkeypatch.setattr(coref, "coref_python", lambda: "python")
     try:
         r1 = coref.predict("Hello. The dog is brown. He barks.", state_path=state)
         r2 = coref.predict("Hello. The dog is brown. He barks.", state_path=state)
@@ -757,6 +761,51 @@ def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
     coref._lock_path(state2).write_text("123", encoding="utf-8")
     assert coref.ensure_running(state_path=state2, wait=0.1) is None
     assert len(spawns) == 1
+
+
+def test_coref_has_no_silent_fallback(tmp_path, monkeypatch, capsys):
+    reply = tmp_path / "reply.md"
+    reply.write_text("The dog barks.", encoding="utf-8")
+    monkeypatch.delenv("STRATA_COREF_URL")
+    monkeypatch.setattr(coref, "coref_python", lambda: None)
+    with pytest.raises(coref.CorefError, match="not installed"):
+        run(["check", str(reply)])
+    monkeypatch.setattr(coref, "coref_python", lambda: "python")
+    monkeypatch.setattr(coref, "START_WAIT", 0.1)
+    monkeypatch.setattr(coref, "_spawn_daemon", lambda *_: type("Proc", (), {"poll": lambda self: None})())
+    with pytest.raises(coref.CorefError, match="not ready"):
+        run(["check", str(reply)])
+    monkeypatch.setenv("STRATA_COREF_URL", "off")
+    assert run(["check", str(reply), "--no-coref"]) == 0
+    assert "PASS" in capsys.readouterr().out
+
+
+def test_coref_second_daemon_restores_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("STRATA_COREF_URL")
+    server = HTTPServer(("127.0.0.1", 0), coref.make_handler(_mock_dog_model()))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        coref.serve(port=server.server_port, state_path=tmp_path / "coref.json")
+        assert coref.endpoint(state_path=tmp_path / "coref.json") == f"http://127.0.0.1:{server.server_port}/coref"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_coref_model_download_is_checked_and_reused(tmp_path):
+    archive = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("config.json", "{}")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "home" / "model"
+    with pytest.raises(ValueError):
+        coref.model_path(target, archive.as_uri(), "0" * 64)
+    assert list(target.parent.iterdir()) == []
+    assert coref.model_path(target, archive.as_uri(), digest) == str(target)
+    archive.unlink()
+    assert coref.model_path(target, archive.as_uri(), digest) == str(target)
+    assert [item.name for item in target.parent.iterdir()] == ["model"]
+    assert (target / "config.json").read_text() == "{}"
 
 
 def test_macro_multiline_sentence_coref_mapping(parser):

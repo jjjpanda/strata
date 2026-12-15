@@ -1,24 +1,42 @@
 import argparse
+import hashlib
 import http.client
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.parse
+import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 DEFAULT_PORT = 8766
 DEFAULT_STATE = Path.home() / ".agents" / "strata-coref.json"
+MODEL_DIR = Path.home() / ".agents" / "f-coref-e91dfff"
+MODEL_URL = "https://github.com/jjjpanda/strata/releases/download/f-coref-e91dfff/f-coref.zip"
+MODEL_SHA256 = "5839833fa111b6c1bb208ca871bf0e722d4778e879d7f7746452246426a45027"
+DOWNLOAD_TIMEOUT = 60.0
 CONNECT_TIMEOUT = 0.15
 READ_TIMEOUT = 2.0
 IDLE_SECONDS = 1800.0
 START_WAIT = 15.0
 START_POLL = 0.2
 START_LOCK_TTL = 30.0
+LOCK_BEAT = 5.0
 OFF_VALUES = {"", "0", "off", "false", "none"}
+OFF_HINT = "Pass --no-coref to score without it."
+MISSING = f"fastcoref is not installed. Set it up as the strata README shows. {OFF_HINT}"
+NOT_READY = f"fastcoref is not ready. The first run downloads its model. Run `strata coref` to see its progress. {OFF_HINT}"
+
+
+class CorefError(RuntimeError):
+    pass
 
 
 def _clean_url(raw: str) -> str | None:
@@ -111,12 +129,12 @@ def _is_healthy(target: str) -> bool:
     return bool(data and data.get("ok") is True)
 
 
-def _post_coref(target: str, text: str) -> dict | None:
+def _post_coref(target: str, text: str, read_timeout: float = START_WAIT) -> dict | None:
     parts = urllib.parse.urlsplit(target)
     if not parts.hostname:
         return None
     normalized = target if parts.path else urllib.parse.urlunsplit((parts.scheme or "http", parts.netloc, "/coref", parts.query, ""))
-    data = _http_json("POST", normalized, {"text": text})
+    data = _http_json("POST", normalized, {"text": text}, read_timeout)
     if not data:
         return None
     if isinstance(data.get("clusters_char"), list) and isinstance(data.get("clusters_str"), list):
@@ -219,7 +237,6 @@ def ensure_running(
         return existing
     lock = _lock_path(state)
     if _acquire_lock(lock):
-        state.unlink(missing_ok=True)
         proc = _spawn_daemon(state, idle_seconds)
         if proc is None:
             lock.unlink(missing_ok=True)
@@ -240,14 +257,19 @@ def predict(
     if not text.strip():
         return None
     target = endpoint(url, state_path)
-    if target:
-        data = _post_coref(target, text)
-        if data is not None:
-            return data
-    if not auto_start or url is not None or "STRATA_COREF_URL" in os.environ:
+    fixed = url is not None or "STRATA_COREF_URL" in os.environ
+    if fixed and target is None:
         return None
-    started = ensure_running(state_path=state_path)
-    return _post_coref(started, text) if started else None
+    deadline = time.monotonic() + START_WAIT
+    data = _post_coref(target, text) if target else None
+    if data is None and auto_start and not fixed:
+        if coref_python() is None:
+            raise CorefError(MISSING)
+        started = ensure_running(state_path=state_path, wait=deadline - time.monotonic())
+        data = _post_coref(started, text, max(READ_TIMEOUT, deadline - time.monotonic())) if started else None
+    if data is None:
+        raise CorefError(NOT_READY)
+    return data
 
 
 def make_handler(model, on_activity=None):
@@ -320,6 +342,36 @@ def _write_state(state_path: Path, payload: dict) -> None:
     os.replace(tmp, state_path)
 
 
+def model_path(target: Path = MODEL_DIR, url: str = MODEL_URL, sha256: str = MODEL_SHA256) -> str:
+    if target.is_dir():
+        return str(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, ignore_cleanup_errors=True) as tmp:
+        archive, files = Path(tmp) / "model.zip", Path(tmp) / "model"
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response, archive.open("wb") as out:
+            shutil.copyfileobj(response, out)
+        with archive.open("rb") as saved:
+            if hashlib.file_digest(saved, "sha256").hexdigest() != sha256:
+                raise ValueError("model download does not match its checksum")
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(files)
+        try:
+            files.rename(target)
+        except OSError:
+            if not target.is_dir():
+                raise
+    return str(target)
+
+
+def _keep_lock(lock: Path) -> None:
+    while True:
+        try:
+            os.utime(lock)
+        except OSError:
+            return
+        time.sleep(LOCK_BEAT)
+
+
 def _serve_loop(server: HTTPServer, idle: float, get_last) -> None:
     while True:
         if idle > 0:
@@ -343,12 +395,14 @@ def serve(
     lock = _lock_path(state)
     idle = _default_idle() if idle_seconds is None else idle_seconds
     if port != 0 and _is_healthy(f"http://{host}:{port}/health"):
+        _write_state(state, {"url": f"http://{host}:{port}/coref"})
         lock.unlink(missing_ok=True)
         return
+    threading.Thread(target=_keep_lock, args=(lock,), daemon=True).start()
     if model is None:
         from fastcoref import FCoref
 
-        model = FCoref(device="cpu")
+        model = FCoref(model_path(), device="cpu")
         model.predict(texts=["Warm up sentence. It runs fast."])
     last_activity = [time.monotonic()]
 
@@ -357,6 +411,7 @@ def serve(
 
     server = _bind_server(host, port, make_handler(model, on_activity=touch))
     if server is None:
+        _write_state(state, {"url": f"http://{host}:{port}/coref"})
         lock.unlink(missing_ok=True)
         return
     url = f"http://{host}:{server.server_port}/coref"

@@ -2,6 +2,7 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from .coref import CorefError
 from .score import report, score
 from .text import blocks, lines, words
 from .tree import Parser
@@ -34,7 +35,11 @@ def handler(limits: dict, parser: Parser):
 
         def do_POST(self):
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
-            self.send(json.dumps(analyze(text, limits, parser)).encode("utf-8"), "application/json")
+            try:
+                result = analyze(text, limits, parser)
+            except CorefError as error:
+                result = {"error": str(error)}
+            self.send(json.dumps(result).encode("utf-8"), "application/json")
 
         def send(self, body: bytes, kind: str):
             self.send_response(200)

@@ -326,6 +326,10 @@ function macroSection(result) {
 }
 
 function show(result) {
+  if (result.error) {
+    out.innerHTML = `<div class="summary">${esc(result.error)}</div>`;
+    return;
+  }
   const ok = result.passed;
   const n = result.problems.length;
   const issueText = n === 0 ? "All checks passed" : n === 1 ? "1 issue" : `${n} issues`;

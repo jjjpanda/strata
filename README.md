@@ -15,6 +15,9 @@ Scores how hard an LLM reply is to read, from its Markdown layout and the gramma
 
 ```sh
 uv sync
+uv venv .venv-coref --python 3.11
+uv pip install --python .venv-coref fastcoref
+uv run strata coref --idle 1
 echo "The build failed because the cache was cleared, so we need to rerun it." | uv run strata check -
 ```
 
@@ -60,16 +63,13 @@ Pass `--ask` to `check`, `score`, or `loss`. Borderline replies pop up at most o
 
 ![reply check popup](docs/popup.png)
 
-## Optional coreference
+## Coreference
 
-`peak_live` uses UD trees by default. For pronoun resolution, install `fastcoref`:
-
-```sh
-uv venv .venv-coref --python 3.11
-uv pip install --python .venv-coref fastcoref
-```
+`peak_live` uses `fastcoref` to link pronouns to nouns. If it is missing or not ready within 15 seconds, strata reports an error and gives no score.
+Pass `--no-coref` to score from grammar trees alone.
 
 - Auto-starts on `127.0.0.1:8766` when scoring text, exits when idle, and writes `~/.agents/strata-coref.json` (`.starting` lock).
+- First start downloads the model (about 340 MB) from this repo's releases to `~/.agents/`.
 - Manual run: `strata coref [--port N] [--idle S]`.
 - Env vars: `STRATA_COREF_URL` (`off` disables), `STRATA_COREF_PYTHON`, `STRATA_COREF_IDLE`.
 
@@ -77,4 +77,5 @@ uv pip install --python .venv-coref fastcoref
 
 MIT, except:
 - `src/strata/models/`: [UDPipe UD 2.5 English EWT model](http://hdl.handle.net/11234/1-3131) by ÚFAL, CC BY-NC-SA 4.0
+- `f-coref` release file: [biu-nlp/f-coref](https://huggingface.co/biu-nlp/f-coref), MIT
 - `src/strata/common.txt`: built from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) and the [TFF Stack Overflow word counts](https://www.tensorflow.org/federated/api_docs/python/tff/simulation/datasets/stackoverflow/load_word_counts), CC BY-SA
