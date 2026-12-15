@@ -719,3 +719,35 @@ def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
     assert coref.ensure_running(state_path=state2, wait=0.1) is None
     assert len(spawns) == 1
 
+
+def test_macro_multiline_sentence_coref_mapping(parser):
+    from strata.text import units
+
+    text = (
+        "Alice built the\n"
+        "billing service and\n"
+        "tested the gateway.\n"
+        "Bob wrote the auth module.\n"
+        "It passed."
+    )
+    parsed_units = units(lines(text))
+    trees = parser.parse([u.text for u in parsed_units])
+    clauses = macro.extract_clauses(text, parsed_units, trees)
+    l_starts, l_lengths = macro.line_starts(text)
+    gw_start = text.index("the gateway")
+    gw_end = gw_start + len("the gateway")
+    gw_clause = macro.char_to_clause(text, gw_start, gw_end, clauses, l_starts, l_lengths)
+    assert 3 in clauses[gw_clause]["lines"]
+    assert any(h["key"] == "gateway" for h in clauses[gw_clause]["ud_heads"])
+    it_start = text.index("It")
+    fake_coref = {
+        "clusters_char": [[[gw_start, gw_end], [it_start, it_start + 2]]],
+        "clusters_str": [["the gateway", "It"]],
+    }
+    res = score(text, parser=parser, coref_data=fake_coref)
+    gw_topics = [tp for tp in res["macro"]["topics"] if tp["label"] == "gateway"]
+    assert len(gw_topics) == 1
+    assert gw_topics[0]["first_line"] <= 3
+    assert gw_topics[0]["last_line"] == 5
+
+

@@ -124,6 +124,16 @@ def _clause_heads(
     return " ".join(display_forms), ud_heads
 
 
+def _unit_token_lines(unit: Unit, tree: Tree) -> list[int]:
+    if len(unit.spans) <= 1:
+        return [unit.line] * len(tree.tokens)
+    starts, pos = [], 0
+    for _, part in unit.spans:
+        starts.append(pos)
+        pos += len(part) + 1
+    return [unit.spans[bisect.bisect_right(starts, off) - 1][0] for off in tree.offsets(unit.text)]
+
+
 def extract_clauses(markdown: str, parsed_units: list[Unit], trees: list[Tree]) -> list[dict]:
     code_map, url_counts = line_placeholders(markdown)
     clauses = []
@@ -131,11 +141,14 @@ def extract_clauses(markdown: str, parsed_units: list[Unit], trees: list[Tree]) 
         unit_codes = [c for ln_no, _ in unit.spans for c in code_map.get(ln_no, [])]
         unit_urls = sum(url_counts.get(ln_no, 0) for ln_no, _ in unit.spans)
         tok_code_label, tok_is_url = _token_maps(tree, unit_codes, unit_urls)
+        tok_lines = _unit_token_lines(unit, tree)
         for idxs in ordered_clauses(tree):
             raw_txt, ud_heads = _clause_heads(tree, idxs, tok_code_label, tok_is_url)
+            c_lines = {tok_lines[i - 1] for i in idxs}
             clauses.append({
                 "g_idx": len(clauses),
-                "line": unit.line,
+                "line": min(c_lines),
+                "lines": c_lines,
                 "text": raw_txt,
                 "norm_text": norm_hyphen(raw_txt),
                 "ud_heads": ud_heads,
@@ -168,9 +181,9 @@ def char_to_clause(
     if not clauses:
         return 0
     line_no = bisect.bisect_right(l_starts, s_ch)
-    on_line = [c for c in clauses if c["line"] == line_no]
+    on_line = [c for c in clauses if line_no in c.get("lines", (c["line"],))]
     if not on_line:
-        return min(clauses, key=lambda c: abs(c["line"] - line_no))["g_idx"]
+        return min(clauses, key=lambda c: min(abs(ln - line_no) for ln in c.get("lines", (c["line"],))))["g_idx"]
     if len(on_line) == 1:
         return on_line[0]["g_idx"]
     m_norm = norm_hyphen(text[s_ch:e_ch])
