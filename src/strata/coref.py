@@ -32,7 +32,7 @@ LOCK_BEAT = 5.0
 OFF_VALUES = {"", "0", "off", "false", "none"}
 OFF_HINT = "Pass --no-coref to score without it."
 MISSING = f"fastcoref is not installed. Set it up as the strata README shows. {OFF_HINT}"
-NOT_READY = f"fastcoref is not ready. The first run downloads its model. Run `strata coref` to see its progress. {OFF_HINT}"
+NOT_READY = f"fastcoref is not ready. It may be starting, busy, or downloading its model. Run `strata coref` to check. {OFF_HINT}"
 
 
 class CorefError(RuntimeError):
@@ -262,7 +262,7 @@ def predict(
         return None
     deadline = time.monotonic() + START_WAIT
     data = _post_coref(target, text) if target else None
-    if data is None and auto_start and not fixed:
+    if data is None and auto_start and not fixed and time.monotonic() < deadline:
         if coref_python() is None:
             raise CorefError(MISSING)
         started = ensure_running(state_path=state_path, wait=deadline - time.monotonic())
@@ -276,6 +276,8 @@ def make_handler(model, on_activity=None):
     touch = on_activity or (lambda: None)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def _send(self, code: int, payload: dict) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(code)
@@ -345,6 +347,7 @@ def _write_state(state_path: Path, payload: dict) -> None:
 def model_path(target: Path = MODEL_DIR, url: str = MODEL_URL, sha256: str = MODEL_SHA256) -> str:
     if target.is_dir():
         return str(target)
+    print(f"strata-coref: downloading the model from {url}", file=sys.stderr, flush=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, ignore_cleanup_errors=True) as tmp:
         archive, files = Path(tmp) / "model.zip", Path(tmp) / "model"
@@ -398,11 +401,13 @@ def serve(
         _write_state(state, {"url": f"http://{host}:{port}/coref"})
         lock.unlink(missing_ok=True)
         return
+    _acquire_lock(lock)
     threading.Thread(target=_keep_lock, args=(lock,), daemon=True).start()
     if model is None:
+        import spacy
         from fastcoref import FCoref
 
-        model = FCoref(model_path(), device="cpu")
+        model = FCoref(model_path(), device="cpu", nlp=spacy.blank("en"))
         model.predict(texts=["Warm up sentence. It runs fast."])
     last_activity = [time.monotonic()]
 

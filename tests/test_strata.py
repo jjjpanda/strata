@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import random
 import socket
@@ -24,7 +25,7 @@ from strata import (
     score,
     weights,
 )
-from strata.cli import run
+from strata.cli import main, run
 from strata.markdown import spans
 from strata.shape import fix
 from strata.text import blocks, lines
@@ -778,6 +779,29 @@ def test_coref_has_no_silent_fallback(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("STRATA_COREF_URL", "off")
     assert run(["check", str(reply), "--no-coref"]) == 0
     assert "PASS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv, code", [
+    (["check", "missing.md"], 1), (["check", "-", "--bogus"], 1), (["nope"], 1), (["--help"], 0),
+])
+def test_exit_code_is_never_two(argv, code, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["strata", *argv])
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO()))
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO()))
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == code
+
+
+def test_coref_busy_daemon_is_not_duplicated(tmp_path, monkeypatch):
+    monkeypatch.delenv("STRATA_COREF_URL")
+    monkeypatch.setattr(coref, "START_WAIT", 0.5)
+    monkeypatch.setattr(coref, "_post_coref", lambda *_: time.sleep(0.6))
+    monkeypatch.setattr(coref, "_spawn_daemon", lambda *_: pytest.fail("started a second daemon"))
+    state = tmp_path / "busy.json"
+    state.write_text(json.dumps({"url": "http://127.0.0.1:9/coref"}), encoding="utf-8")
+    with pytest.raises(coref.CorefError, match="not ready"):
+        coref.predict("The dog barks.", state_path=state)
 
 
 def test_coref_second_daemon_restores_state(tmp_path, monkeypatch):

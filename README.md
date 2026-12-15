@@ -16,8 +16,13 @@ Scores how hard an LLM reply is to read, from its Markdown layout and the gramma
 ```sh
 uv sync
 uv venv .venv-coref --python 3.11
-uv pip install --python .venv-coref fastcoref
+uv pip install --python .venv-coref fastcoref "transformers<5"
 uv run strata coref --idle 1
+```
+
+The last step downloads the `fastcoref` model (about 340 MB). Run it once before your first check.
+
+```sh
 echo "The build failed because the cache was cleared, so we need to rerun it." | uv run strata check -
 ```
 
@@ -51,7 +56,9 @@ Default limits:
 - `loss` — prints the weighted loss score.
 - `harvest`, `weights`, `rescore` — score transcripts, fit rule weights, and rescore saved data under `~/.agents/`.
 
-Run `strata --help` for all flags.
+Run `strata --help` for all flags. `check` and `fix` exit 1 when the reply fails. Every command exits 1 on an error.
+
+Strata reads plain Markdown. Agent hooks send JSON, so pull the reply out first, as [agent-guard](https://github.com/jjjpanda/agent-guard) does.
 
 ## Web app
 
@@ -69,7 +76,7 @@ Pass `--ask` to `check`, `score`, or `loss`. Borderline replies pop up at most o
 Pass `--no-coref` to score from grammar trees alone.
 
 - Auto-starts on `127.0.0.1:8766` when scoring text, exits when idle, and writes `~/.agents/strata-coref.json` (`.starting` lock).
-- First start downloads the model (about 340 MB) from this repo's releases to `~/.agents/`.
+- The model comes from this repo's releases and is saved in `~/.agents/`.
 - Manual run: `strata coref [--port N] [--idle S]`.
 - Env vars: `STRATA_COREF_URL` (`off` disables), `STRATA_COREF_PYTHON`, `STRATA_COREF_IDLE`.
 

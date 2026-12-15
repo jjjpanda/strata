@@ -122,7 +122,9 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         code = run()
+    except SystemExit as stop:
+        code = stop.code
     except Exception as error:
         print(f"strata: {error}", file=sys.stderr)
-        code = 2
-    sys.exit(code)
+        code = 1
+    sys.exit(1 if code else 0)
