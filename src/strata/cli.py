@@ -20,6 +20,7 @@ def build() -> argparse.ArgumentParser:
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
     corefed = commands.add_parser("coref", help="Run the optional local fastcoref daemon")
     corefed.add_argument("--port", type=int, default=COREF_PORT)
+    corefed.add_argument("--idle", type=float, default=None)
     harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
     harvested.add_argument("--limit", type=int, help="Score at most this many new replies")
     harvested.add_argument("--out", type=Path, default=REPLIES)
@@ -47,7 +48,7 @@ def run(argv: list[str] | None = None) -> int:
         feedback.answer(args.file)
         return 0
     if args.command == "coref":
-        coref.serve(args.port)
+        coref.serve(args.port, idle_seconds=args.idle)
         return 0
     if args.command in ("harvest", "weights", "rescore"):
         return learned(args)

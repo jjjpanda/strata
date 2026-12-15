@@ -1,6 +1,8 @@
 import json
 import random
+import socket
 import threading
+import time
 from http.server import HTTPServer
 from urllib.request import urlopen
 
@@ -646,4 +648,74 @@ def test_cli_peak_live_override_and_web_analyze(tmp_path, capsys, parser):
     assert web_res["report"] == report(web_res, True)
     assert "macro" in web_res
     assert "live" in web_res["macro"] and "clauses" in web_res["macro"] and web_res["blocks"]
+
+
+def _mock_dog_model():
+    class Pred:
+        def get_clusters(self, as_strings=True):
+            return [["dog", "He"]] if as_strings else [[[11, 14], [25, 27]]]
+
+    class Model:
+        def predict(self, texts, max_tokens_in_batch=5000):
+            return [Pred()]
+
+    return Model()
+
+
+def test_coref_idle_shutdown_cleans_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("STRATA_COREF_URL", raising=False)
+    state = tmp_path / "coref.json"
+    thread = threading.Thread(
+        target=coref.serve,
+        kwargs={"port": 0, "state_path": state, "idle_seconds": 0.15, "model": _mock_dog_model()},
+        daemon=True,
+    )
+    thread.start()
+    deadline = time.monotonic() + 2.0
+    while coref.endpoint(state_path=state) is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    res = coref.predict("Hello. The dog is brown. He barks.", state_path=state, auto_start=False)
+    assert res is not None and res["clusters_str"] == [["dog", "He"]]
+    thread.join(timeout=3.0)
+    assert not thread.is_alive()
+    assert not state.exists()
+    assert coref.predict("Hello. The dog is brown. He barks.", state_path=state, auto_start=False) is None
+
+
+def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
+    monkeypatch.delenv("STRATA_COREF_URL", raising=False)
+    monkeypatch.setattr(coref, "START_POLL", 0.02)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+    state = tmp_path / "coref.json"
+    state.write_text(json.dumps({"url": f"http://127.0.0.1:{closed_port}/coref", "pid": 999999}), encoding="utf-8")
+    spawns = []
+    threads = []
+
+    def fake_spawn(s_path, idle_seconds):
+        spawns.append((s_path, idle_seconds))
+        t = threading.Thread(
+            target=coref.serve,
+            kwargs={"port": 0, "state_path": s_path, "idle_seconds": 0.3, "model": _mock_dog_model()},
+            daemon=True,
+        )
+        t.start()
+        threads.append(t)
+        return type("Proc", (), {"poll": lambda self: None if t.is_alive() else 0})()
+
+    monkeypatch.setattr(coref, "_spawn_daemon", fake_spawn)
+    try:
+        r1 = coref.predict("Hello. The dog is brown. He barks.", state_path=state)
+        r2 = coref.predict("Hello. The dog is brown. He barks.", state_path=state)
+        assert r1 is not None and r1["clusters_str"] == [["dog", "He"]]
+        assert r2 is not None and r2["clusters_str"] == [["dog", "He"]]
+        assert len(spawns) == 1
+    finally:
+        for t in threads:
+            t.join(timeout=3.0)
+    state2 = tmp_path / "locked.json"
+    coref._lock_path(state2).write_text("123", encoding="utf-8")
+    assert coref.ensure_running(state_path=state2, wait=0.1) is None
+    assert len(spawns) == 1
 

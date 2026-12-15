@@ -1,7 +1,10 @@
 import argparse
 import http.client
+import importlib.util
 import json
 import os
+import subprocess
+import sys
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,6 +14,10 @@ DEFAULT_PORT = 8766
 DEFAULT_STATE = Path.home() / ".agents" / "strata-coref.json"
 CONNECT_TIMEOUT = 0.15
 READ_TIMEOUT = 2.0
+IDLE_SECONDS = 1800.0
+START_WAIT = 15.0
+START_POLL = 0.2
+START_LOCK_TTL = 30.0
 OFF_VALUES = {"", "0", "off", "false", "none"}
 
 
@@ -19,54 +26,233 @@ def _clean_url(raw: str) -> str | None:
     return None if stripped.lower() in OFF_VALUES else stripped
 
 
-def endpoint(url: str | None = None, state_path: Path | None = None) -> str | None:
-    if url is not None:
-        return _clean_url(url)
-    if "STRATA_COREF_URL" in os.environ:
-        return _clean_url(os.environ["STRATA_COREF_URL"])
+def _default_idle() -> float:
+    raw = os.environ.get("STRATA_COREF_IDLE")
+    if raw is None:
+        return IDLE_SECONDS
+    try:
+        return float(raw)
+    except ValueError:
+        return IDLE_SECONDS
+
+
+def _read_state(state_path: Path | None = None) -> dict | None:
     path = state_path or DEFAULT_STATE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    val = data.get("url") if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def _state_url(state_path: Path | None = None) -> str | None:
+    data = _read_state(state_path)
+    val = data.get("url") if data else None
     return _clean_url(val) if isinstance(val, str) else None
 
 
-def predict(text: str, url: str | None = None, state_path: Path | None = None) -> dict | None:
-    target = endpoint(url, state_path)
-    if not target or not text.strip():
-        return None
+def _lock_path(state_path: Path) -> Path:
+    return state_path.with_suffix(".starting")
+
+
+def endpoint(url: str | None = None, state_path: Path | None = None) -> str | None:
+    if url is not None:
+        return _clean_url(url)
+    if "STRATA_COREF_URL" in os.environ:
+        return _clean_url(os.environ["STRATA_COREF_URL"])
+    return _state_url(state_path)
+
+
+def _http_json(
+    method: str,
+    target: str,
+    payload: dict | None = None,
+    read_timeout: float = READ_TIMEOUT,
+) -> dict | None:
     parts = urllib.parse.urlsplit(target)
     if not parts.hostname:
         return None
-    path = parts.path or "/coref"
+    path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
     conn = http.client.HTTPConnection(parts.hostname, parts.port or DEFAULT_PORT, timeout=CONNECT_TIMEOUT)
     try:
         conn.connect()
         if conn.sock is not None:
-            conn.sock.settimeout(READ_TIMEOUT)
-        body = json.dumps({"text": text}).encode("utf-8")
-        conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+            conn.sock.settimeout(read_timeout)
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         raw = resp.read()
         if resp.status != 200:
             return None
         data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict):
-            return None
-        if isinstance(data.get("clusters_char"), list) and isinstance(data.get("clusters_str"), list):
-            return data
-        return None
-    except (OSError, ValueError, KeyError, http.client.HTTPException):
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     finally:
         conn.close()
 
 
-def make_handler(model):
+def _health_url(target: str) -> str | None:
+    parts = urllib.parse.urlsplit(target)
+    if not parts.netloc:
+        return None
+    scheme = parts.scheme or "http"
+    return f"{scheme}://{parts.netloc}/health"
+
+
+def _is_healthy(target: str) -> bool:
+    url = _health_url(target)
+    if not url:
+        return False
+    data = _http_json("GET", url, read_timeout=READ_TIMEOUT)
+    return bool(data and data.get("ok") is True)
+
+
+def _post_coref(target: str, text: str) -> dict | None:
+    parts = urllib.parse.urlsplit(target)
+    if not parts.hostname:
+        return None
+    normalized = target if parts.path else urllib.parse.urlunsplit((parts.scheme or "http", parts.netloc, "/coref", parts.query, ""))
+    data = _http_json("POST", normalized, {"text": text})
+    if not data:
+        return None
+    if isinstance(data.get("clusters_char"), list) and isinstance(data.get("clusters_str"), list):
+        return data
+    return None
+
+
+def coref_python() -> str | None:
+    if "STRATA_COREF_PYTHON" in os.environ:
+        cleaned = _clean_url(os.environ["STRATA_COREF_PYTHON"])
+        return cleaned if cleaned and Path(cleaned).is_file() else None
+    rel = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+    candidate = Path(__file__).resolve().parents[2] / ".venv-coref" / rel
+    if candidate.is_file():
+        return str(candidate)
+    if importlib.util.find_spec("fastcoref") is not None:
+        return sys.executable
+    return None
+
+
+def _clear_stale_lock(lock_path: Path) -> bool:
+    try:
+        mtime = lock_path.stat().st_mtime
+    except OSError:
+        return True
+    if time.time() - mtime < START_LOCK_TTL:
+        return False
+    lock_path.unlink(missing_ok=True)
+    return True
+
+
+def _acquire_lock(lock_path: Path) -> bool:
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if not _clear_stale_lock(lock_path):
+                return False
+            continue
+        except OSError:
+            return False
+        try:
+            os.write(fd, str(os.getpid()).encode("ascii"))
+        finally:
+            os.close(fd)
+        return True
+    return False
+
+
+def _spawn_daemon(state_path: Path, idle_seconds: float | None) -> subprocess.Popen | None:
+    py = coref_python()
+    if not py:
+        return None
+    cmd = [py, str(Path(__file__).resolve()), "--state", str(state_path)]
+    if idle_seconds is not None:
+        cmd.extend(["--idle", str(idle_seconds)])
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        )
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        return subprocess.Popen(cmd, **kwargs)
+    except OSError:
+        return None
+
+
+def _wait_for_daemon(state_path: Path, wait: float, proc=None) -> str | None:
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        url = _state_url(state_path)
+        if url and _is_healthy(url):
+            return url
+        if proc is not None and proc.poll() is not None:
+            url = _state_url(state_path)
+            return url if url and _is_healthy(url) else None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(START_POLL, remaining))
+
+
+def ensure_running(
+    state_path: Path | None = None,
+    wait: float = START_WAIT,
+    idle_seconds: float | None = None,
+) -> str | None:
+    state = state_path or DEFAULT_STATE
+    existing = _state_url(state)
+    if existing and _is_healthy(existing):
+        return existing
+    lock = _lock_path(state)
+    if _acquire_lock(lock):
+        state.unlink(missing_ok=True)
+        proc = _spawn_daemon(state, idle_seconds)
+        if proc is None:
+            lock.unlink(missing_ok=True)
+            return None
+        url = _wait_for_daemon(state, wait, proc)
+        if url is None and proc.poll() is not None:
+            lock.unlink(missing_ok=True)
+        return url
+    return _wait_for_daemon(state, wait)
+
+
+def predict(
+    text: str,
+    url: str | None = None,
+    state_path: Path | None = None,
+    auto_start: bool = True,
+) -> dict | None:
+    if not text.strip():
+        return None
+    target = endpoint(url, state_path)
+    if target:
+        data = _post_coref(target, text)
+        if data is not None:
+            return data
+    if not auto_start or url is not None or "STRATA_COREF_URL" in os.environ:
+        return None
+    started = ensure_running(state_path=state_path)
+    return _post_coref(started, text) if started else None
+
+
+def make_handler(model, on_activity=None):
+    touch = on_activity or (lambda: None)
+
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, payload: dict) -> None:
             body = json.dumps(payload).encode("utf-8")
@@ -78,6 +264,7 @@ def make_handler(model):
 
         def do_GET(self) -> None:
             if self.path == "/health":
+                touch()
                 self._send(200, {"ok": True, "model": "biu-nlp/f-coref"})
                 return
             self._send(404, {"error": "not found"})
@@ -86,6 +273,7 @@ def make_handler(model):
             if self.path != "/coref":
                 self._send(404, {"error": "not found"})
                 return
+            touch()
             length = int(self.headers.get("Content-Length", 0))
             try:
                 req = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -99,6 +287,7 @@ def make_handler(model):
             t0 = time.perf_counter()
             pred = model.predict(texts=[text], max_tokens_in_batch=5000)[0]
             ms = (time.perf_counter() - t0) * 1000.0
+            touch()
             self._send(200, {
                 "clusters_str": pred.get_clusters(as_strings=True),
                 "clusters_char": pred.get_clusters(as_strings=False),
@@ -111,20 +300,80 @@ def make_handler(model):
     return Handler
 
 
-def serve(port: int = DEFAULT_PORT, host: str = "127.0.0.1", state_path: Path | None = None) -> None:
-    from fastcoref import FCoref
+class _CorefServer(HTTPServer):
+    allow_reuse_address = os.name != "nt"
 
-    model = FCoref(device="cpu")
-    model.predict(texts=["Warm up sentence. It runs fast."])
-    server = HTTPServer((host, port), make_handler(model))
-    state = state_path or DEFAULT_STATE
-    state.parent.mkdir(parents=True, exist_ok=True)
-    state.write_text(json.dumps({"url": f"http://{host}:{server.server_port}/coref", "pid": os.getpid()}), encoding="utf-8")
-    print(f"strata-coref: http://{host}:{server.server_port}/coref", flush=True)
+
+def _bind_server(host: str, port: int, handler_cls) -> HTTPServer | None:
     try:
-        server.serve_forever()
+        return _CorefServer((host, port), handler_cls)
+    except OSError:
+        if port != 0 and _is_healthy(f"http://{host}:{port}/health"):
+            return None
+        return _CorefServer((host, 0), handler_cls)
+
+
+def _write_state(state_path: Path, payload: dict) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state_path.with_name(f"{state_path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(tmp, state_path)
+
+
+def _serve_loop(server: HTTPServer, idle: float, get_last) -> None:
+    while True:
+        if idle > 0:
+            remaining = idle - (time.monotonic() - get_last())
+            if remaining <= 0:
+                break
+            server.timeout = min(1.0, remaining)
+        else:
+            server.timeout = 1.0
+        server.handle_request()
+
+
+def serve(
+    port: int = DEFAULT_PORT,
+    host: str = "127.0.0.1",
+    state_path: Path | None = None,
+    idle_seconds: float | None = None,
+    model=None,
+) -> None:
+    state = state_path or DEFAULT_STATE
+    lock = _lock_path(state)
+    idle = _default_idle() if idle_seconds is None else idle_seconds
+    if port != 0 and _is_healthy(f"http://{host}:{port}/health"):
+        lock.unlink(missing_ok=True)
+        return
+    if model is None:
+        from fastcoref import FCoref
+
+        model = FCoref(device="cpu")
+        model.predict(texts=["Warm up sentence. It runs fast."])
+    last_activity = [time.monotonic()]
+
+    def touch() -> None:
+        last_activity[0] = time.monotonic()
+
+    server = _bind_server(host, port, make_handler(model, on_activity=touch))
+    if server is None:
+        lock.unlink(missing_ok=True)
+        return
+    url = f"http://{host}:{server.server_port}/coref"
+    _write_state(state, {"url": url, "pid": os.getpid()})
+    lock.unlink(missing_ok=True)
+    touch()
+    print(f"strata-coref: {url}", flush=True)
+    try:
+        _serve_loop(server, idle, lambda: last_activity[0])
+    except KeyboardInterrupt:
+        pass
     finally:
-        state.unlink(missing_ok=True)
+        server.server_close()
+        saved = _read_state(state)
+        if saved and saved.get("pid") == os.getpid() and saved.get("url") == url:
+            state.unlink(missing_ok=True)
+        lock.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -132,8 +381,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--state", type=Path, default=None)
+    parser.add_argument("--idle", type=float, default=None)
     args = parser.parse_args(argv)
-    serve(port=args.port, host=args.host, state_path=args.state)
+    serve(port=args.port, host=args.host, state_path=args.state, idle_seconds=args.idle)
 
 
 if __name__ == "__main__":
