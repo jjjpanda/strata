@@ -125,7 +125,7 @@ def test_prose_cannot_hide(parser, hidden):
 def test_fenced_bad_example_fails(tmp_path, capsys):
     fenced = tmp_path / "fenced.md"
     fenced.write_text("```\nThe tests are failing, landed just now; we need to rerun. Give the go ahead if we are aligned.\n```", encoding="utf-8")
-    assert run(["check", str(fenced), "--line-ideas", "4"]) == 1
+    assert run(["check", str(fenced), "--line-ideas", "4"]) == 3
     assert '"line_ideas": {"value": 5' in capsys.readouterr().out
 
 
@@ -163,7 +163,7 @@ def test_check_exit_codes(tmp_path, capsys):
     bad.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
     assert run(["check", str(good)]) == 0
     assert capsys.readouterr().out == "PASS\n"
-    assert run(["check", str(bad)]) == 1
+    assert run(["check", str(bad)]) == 3
     assert capsys.readouterr().out == 'FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}\n'
     assert run(["check", str(bad), "--line-ideas", "3"]) == 0
     capsys.readouterr()
@@ -184,9 +184,9 @@ def test_prefs_are_user_limits_and_flags_override(tmp_path, capsys):
     reply.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
     feedback.save(feedback.PREFS, {"line_ideas": 3, "unknown": 1})
     assert run(["check", str(reply)]) == 0
-    assert run(["check", str(reply), "--line-ideas", "2"]) == 1
+    assert run(["check", str(reply), "--line-ideas", "2"]) == 3
     feedback.save(tmp_path / "mine.json", {"line_ideas": 2})
-    assert run(["check", str(reply), "--prefs", str(tmp_path / "mine.json")]) == 1
+    assert run(["check", str(reply), "--prefs", str(tmp_path / "mine.json")]) == 3
 
 
 def test_ask_saves_one_question_an_hour(tmp_path, monkeypatch):
@@ -288,7 +288,7 @@ def test_fenced_prose_with_one_sign_is_scored(text):
 def test_fenced_repro_fails(tmp_path):
     fenced = tmp_path / "fenced.md"
     fenced.write_text("```\nThe tests are failing and the file(s) landed just now so we need to rerun them all today\n```", encoding="utf-8")
-    assert run(["check", str(fenced)]) == 1
+    assert run(["check", str(fenced)]) == 3
 
 
 def test_typo_flag_is_an_error():
@@ -783,10 +783,11 @@ def test_coref_has_no_silent_fallback(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("argv, code", [
     (["check", "missing.md"], 1), (["check", "-", "--bogus"], 1), (["nope"], 1), (["--help"], 0),
+    (["check", "-"], 3), (["fix", "-", "--line-ideas", "0.5"], 3), (["check", "-", "--line-ideas", "3"], 0),
 ])
-def test_exit_code_is_never_two(argv, code, monkeypatch):
+def test_exit_code_separates_failed_reply_from_error(argv, code, monkeypatch):
     monkeypatch.setattr("sys.argv", ["strata", *argv])
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO()))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"Run the test, and if it fails, check the log.")))
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO()))
     with pytest.raises(SystemExit) as stopped:
         main()

@@ -56,7 +56,7 @@ Default limits:
 - `loss` — prints the weighted loss score.
 - `harvest`, `weights`, `rescore` — score transcripts, fit rule weights, and rescore saved data under `~/.agents/`.
 
-Run `strata --help` for all flags. `check` and `fix` exit 1 when the reply fails. Every command exits 1 on an error.
+Run `strata --help` for all flags. `check` and `fix` exit 3 when the reply fails. Every command exits 1 on an error.
 
 Strata reads plain Markdown. Agent hooks send JSON, so pull the reply out first, as [agent-guard](https://github.com/jjjpanda/agent-guard) does.
 

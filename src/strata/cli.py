@@ -12,6 +12,8 @@ from .score import LIMITS, report, score
 from .shape import fix
 from .web import serve
 
+REPLY_FAILED = 3
+
 
 def build() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="strata", description="Score how hard a Markdown reply is to read.")
@@ -51,7 +53,7 @@ def daemon(args) -> int:
     if python is None:
         raise coref.CorefError(coref.MISSING)
     idle = [] if args.idle is None else ["--idle", str(args.idle)]
-    return subprocess.call([python, coref.__file__, "--port", str(args.port), *idle])
+    return int(subprocess.call([python, coref.__file__, "--port", str(args.port), *idle]) != 0)
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -105,7 +107,7 @@ def checked(args, reply: str, limits: dict) -> int:
         print(json.dumps({**result, "report": report(result), **shaped}, ensure_ascii=False, indent=2))
         return 0
     print(report(result, args.detail))
-    return 0 if result["passed"] else 1
+    return 0 if result["passed"] else REPLY_FAILED
 
 
 def fixed(args, reply: str, limits: dict) -> int:
@@ -114,7 +116,7 @@ def fixed(args, reply: str, limits: dict) -> int:
         Path(args.file).write_text(shaped, encoding="utf-8")
     else:
         print(shaped, end="")
-    return 0 if score(shaped, limits)["passed"] else 1
+    return 0 if score(shaped, limits)["passed"] else REPLY_FAILED
 
 
 def main() -> None:
@@ -123,8 +125,8 @@ def main() -> None:
     try:
         code = run()
     except SystemExit as stop:
-        code = stop.code
+        code = 1 if stop.code else 0
     except Exception as error:
         print(f"strata: {error}", file=sys.stderr)
         code = 1
-    sys.exit(1 if code else 0)
+    sys.exit(code)
