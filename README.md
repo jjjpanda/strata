@@ -34,7 +34,7 @@ defaults {"reply_words": 150, "hard_words": 0.06, "sentence_words": 29, "breath_
 
 - `score` prints the full JSON, with a `fixed` reshape when it fails.
 - `fix` puts each clause on its own nested bullet, so lines pass. `--write` edits the file.
-- `serve` opens a local page: paste text, see problems, the reshape and a Reed-Kellogg diagram of each sentence.
+- `serve` opens a local page: paste text, see problems and a Reed-Kellogg diagram of each sentence.
 - `harvest` scores final replies from local Claude Code, Codex and Antigravity transcripts into `~/.agents/strata-replies.jsonl`. `--limit N` scores N more.
 - `weights` fits rule weights from saved picks into `~/.agents/strata-weights.json`. `loss` uses them.
 - `rescore` recomputes saved reply and pick values (`--replies`, `--picks`).
