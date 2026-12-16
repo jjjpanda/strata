@@ -29,7 +29,7 @@ from strata.cli import main, run
 from strata.markdown import spans
 from strata.shape import fix
 from strata.text import blocks, lines
-from strata.web import analyze, handler
+from strata.web import analyze, build_server
 from strata.weights import RULES, chances, features
 
 
@@ -145,7 +145,7 @@ def test_a_list_is_one_block():
 
 
 def test_hard_words_are_named(parser):
-    result = score("Configuration initialization necessitates comprehensive documentation.", parser=parser)
+    result = score("Kubernetes necessitates comprehensive documentation.", parser=parser)
     assert "hard_words" in rules(result)
     assert "necessitates" in report(result, detail=True)
     assert score("Another important example is different every family history.", parser=parser)["hard_words"] == 0
@@ -329,6 +329,23 @@ def test_fix_leaves_good_text_alone(parser):
     assert fix(good, parser=parser) == good
 
 
+@pytest.mark.parametrize("extra", ["🎉", "✅ 🎉", "...", ":)", "Ph3q is here.", "Ph0q uses `x`.", "It is a`x`b."])
+def test_fix_keeps_wordless_tails_and_slot_lookalikes(parser, extra):
+    long = "The cache was stale so the build failed, and the server restarted because the disk was full, so the log was lost."
+    shaped = fix(f"{long} {extra}", parser=parser)
+    assert shaped.count("\n") > 1 and shaped.endswith(extra)
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("I ran the test and `x`ing the file, and the server restarted.", "`x`ing"),
+    ("the cache was stale, Ph3qx it, if it fails, so the log was lost.", "Ph3qx"),
+    ("🎉 ! The cache was stale so the build failed, and the disk was full, so the log was lost.", "🎉 ! The cache"),
+])
+def test_fix_never_cuts_glued_code_or_leads(parser, text, kept):
+    shaped = fix(text, {"line_ideas": 1}, parser)
+    assert kept in shaped and " ".join(shaped.replace("- ", "").split()) == text
+
+
 def test_fix_command_writes(tmp_path):
     reply = tmp_path / "reply.md"
     reply.write_text("Run the test, and if it fails, check the log.\n", encoding="utf-8")
@@ -510,16 +527,18 @@ def test_weights_command_and_weighted_loss(tmp_path, capsys, parser):
 
 
 def test_serve_routes(parser):
-    server = HTTPServer(("127.0.0.1", 0), handler({}, parser))
+    server = build_server(0, {}, parser)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
+    idle = socket.create_connection(("127.0.0.1", server.server_port))
     try:
-        html = urlopen(f"{url}/").read()
+        html = urlopen(f"{url}/", timeout=5).read()
         assert b"Sentence diagrams" in html and b"/edit" not in html
         data = json.loads(urlopen(url, b"Run the test, and if it fails, check the log.").read())
         assert not data["passed"] and "FAIL" in data["report"]
         assert "fixed" not in data and data["blocks"] and data["sentences"][0]["tokens"]
     finally:
+        idle.close()
         server.shutdown()
 
 
@@ -552,10 +571,16 @@ def test_inline_backticks_and_fake_links_cannot_hide_prose(parser):
 
 
 def test_hard_words_are_case_insensitive_and_unrounded(parser):
-    assert "hard_words" in rules(score("Configuration Initialization Necessitates Comprehensive Documentation.", parser=parser))
-    assert "hard_words" in rules(score("NECESSITATES", parser=parser))
-    sixteen = "We need a good test run on the main box right now so it necessitates care."
-    assert "hard_words" in rules(score(sixteen, parser=parser))
+    assert "hard_words" in rules(score("Kubernetes Necessitates Comprehensive Documentation.", parser=parser))
+    assert "hard_words" in rules(score("KUBERNETES NECESSITATES", parser=parser))
+    half = "We need a good test run on the main box right now so it necessitates care."
+    assert "hard_words" in rules(score(f"{half} {half}", parser=parser))
+
+
+def test_one_hard_word_passes_in_a_short_reply(parser):
+    for tail in ("", "\n\nBuilds took 10, 12, 14, 16, 18 and 20 minutes.\n\nTests took 11, 13, 15 and 17 minutes."):
+        result = score(f"Kubernetes is updated.{tail}", parser=parser)
+        assert "hard_words" not in rules(result) and "hard_words" not in feedback.borderline(result)
 
 
 def test_quote_adds_no_phantom_token(parser):
@@ -736,11 +761,11 @@ def test_coref_lazy_autostart_and_stale_recovery(tmp_path, monkeypatch):
     spawns = []
     threads = []
 
-    def fake_spawn(s_path, idle_seconds):
+    def fake_spawn(s_path, idle_seconds, token):
         spawns.append((s_path, idle_seconds))
         t = threading.Thread(
             target=coref.serve,
-            kwargs={"port": 0, "state_path": s_path, "idle_seconds": 0.3, "model": _mock_dog_model()},
+            kwargs={"port": 0, "state_path": s_path, "idle_seconds": 0.3, "model": _mock_dog_model(), "token": token},
             daemon=True,
         )
         threading.Timer(0.3, t.start).start()
@@ -803,6 +828,62 @@ def test_coref_busy_daemon_is_not_duplicated(tmp_path, monkeypatch):
     state.write_text(json.dumps({"url": "http://127.0.0.1:9/coref"}), encoding="utf-8")
     with pytest.raises(coref.CorefError, match="not ready"):
         coref.predict("The dog barks.", state_path=state)
+
+
+def test_coref_daemon_respects_a_lock_it_does_not_own(tmp_path, monkeypatch):
+    state = tmp_path / "coref.json"
+    lock = coref._lock_path(state)
+    lock.write_text("other", encoding="utf-8")
+    monkeypatch.setattr(coref, "START_WAIT", 0.2 - coref.START_LOCK_TTL)
+    for token in (None, "mine"):
+        with pytest.raises(SystemExit, match="still starting"):
+            coref.serve(port=0, state_path=state, idle_seconds=0.1, model=_mock_dog_model(), token=token)
+    assert lock.read_text() == "other" and not state.exists()
+    lock.unlink()
+    close = coref._CorefServer.server_close
+    monkeypatch.setattr(coref._CorefServer, "server_close", lambda self: (close(self), lock.write_text("next")))
+    coref.serve(port=0, state_path=state, idle_seconds=0.1, model=_mock_dog_model())
+    assert lock.read_text() == "next" and not state.exists()
+
+
+def test_coref_failed_load_frees_the_lock(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "coref.json"
+    monkeypatch.setattr(coref, "_load_model", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        coref.serve(port=0, state_path=state)
+    assert not coref._lock_path(state).exists()
+    coref.serve(port=0, state_path=state, idle_seconds=0.1, model=_mock_dog_model())
+    assert "http://" in capsys.readouterr().out
+
+
+def test_coref_waits_for_another_start_without_loading_again(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "coref.json"
+    lock = coref._lock_path(state)
+    lock.write_text("other", encoding="utf-8")
+    server = HTTPServer(("127.0.0.1", 0), coref.make_handler(_mock_dog_model()))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(coref, "_load_model", lambda: pytest.fail("loaded a second model"))
+
+    def finish():
+        coref._write_state(state, {"url": f"http://127.0.0.1:{server.server_port}/coref", "pid": 1})
+        lock.unlink()
+
+    threading.Timer(0.3, finish).start()
+    try:
+        coref.serve(port=0, state_path=state)
+        assert "already running" in capsys.readouterr().out
+        assert json.loads(state.read_text())["pid"] == 1 and not lock.exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_coref_takes_over_after_a_killed_start(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "coref.json"
+    coref._lock_path(state).write_text("killed", encoding="utf-8")
+    monkeypatch.setattr(coref, "START_LOCK_TTL", 0.5)
+    coref.serve(port=0, state_path=state, idle_seconds=0.1, model=_mock_dog_model())
+    assert "http://" in capsys.readouterr().out and not coref._lock_path(state).exists()
 
 
 def test_coref_second_daemon_restores_state(tmp_path, monkeypatch):

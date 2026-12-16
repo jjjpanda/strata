@@ -18,8 +18,8 @@ from .text import (
 )
 from .tree import Parser, Tree
 
-KEEP = re.compile("|".join(p.pattern for p in (CODE, LINK, WIKI, URL)))
 SLOT = re.compile(r"Ph(\d+)q")
+KEEP = re.compile("|".join(p.pattern for p in (CODE, LINK, WIKI, URL, SLOT)))
 TIGHT = {"acl", "ccomp", "csubj", "xcomp"}
 
 
@@ -62,14 +62,26 @@ def pieces(tree: Tree, sentence: str) -> list[tuple[int, str]]:
             last = group(tree, i)
             starts.append([depth(tree, last), at if starts else 0, False])
         starts[-1][2] |= i in tree.clauses
-    cuts = [at for _, at, _ in starts[1:]] + [len(sentence)]
-    out = [[d, sentence[at:end].strip(), head] for (d, at, head), end in zip(starts, cuts)]
+    cuts = [uncut(sentence, at) for _, at, _ in starts] + [len(sentence)]
+    out = [[d, sentence[at:end].strip(), head] for (d, _, head), at, end in zip(starts, cuts, cuts[1:])]
+    return merged(out)
+
+
+def uncut(sentence: str, at: int) -> int:
+    before, after = sentence[:at], sentence[at:]
+    if not before or not after or before[-1].isspace() or after[0].isspace():
+        return at
+    head = before.split()[-1]
+    return at - len(head) if SLOT.search(head + after.split(maxsplit=1)[0]) else at
+
+
+def merged(out: list[list]) -> list[tuple[int, str]]:
     for n in range(len(out) - 1, -1, -1):
         if len(out) > 1 and len(words(out[n][1])) < SHAPE_MIN_WORDS:
             other = n + 1 if n + 1 < len(out) else n - 1
             keep = out[n] if out[n][2] else out[other]
             pair = (out[n][1], out[other][1]) if other > n else (out[other][1], out[n][1])
-            out[other] = [keep[0], " ".join(pair), keep[2]]
+            out[other] = [keep[0], " ".join(pair).strip(), keep[2]]
             del out[n]
     return [(d, text) for d, text, _ in out]
 
@@ -82,11 +94,19 @@ def nest(rows: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return out
 
 
-def reflow(raw: str, trees: list[Tree], sentences: list[str], split: bool, kept: list[str]) -> list[str] | None:
+def shaped_rows(tree: Tree, part: tuple[str, str, str], split: bool) -> list[tuple[int, str]]:
+    lead, sentence, tail = part
+    rows = pieces(tree, sentence) if split and tree.count() > 1 else [(0, sentence.strip())]
+    rows[0] = (rows[0][0], lead + rows[0][1])
+    return [*rows[:-1], (rows[-1][0], rows[-1][1] + tail)]
+
+
+def reflow(raw: str, trees: list[Tree], sentences: list[tuple[str, str, str]], split: bool, kept: list[str]) -> list[str] | None:
     lead = ITEM.match(raw)
     indent = re.match(r"\s*", raw).group(0)
-    rows = [row for tree, s in zip(trees, sentences)
-            for row in (pieces(tree, s) if split and tree.count() > 1 else [(0, s.strip())])]
+    rows = [row for tree, part in zip(trees, sentences) for row in shaped_rows(tree, part, split)]
+    if [int(n) for _, text in rows for n in SLOT.findall(text)] != list(range(len(kept))):
+        return None
     if lead:
         rows = rows[:1] + [(d + 1, text) for d, text in rows[1:]]
     rows = [(d, SLOT.sub(lambda m: kept[int(m.group(1))], text)) for d, text in nest(rows)]
@@ -108,13 +128,26 @@ def crowded(every: list, limits: dict) -> set[int]:
     return {line.number for b in full for line in b}
 
 
+def with_tails(body: str) -> list[tuple[str, str, str]]:
+    out, lead = [], ""
+    for piece in SENTENCE.split(body):
+        if words(piece):
+            out.append((lead, piece, ""))
+            lead = ""
+        elif out:
+            out[-1] = (*out[-1][:2], f"{out[-1][2]} {piece}")
+        else:
+            lead += f"{piece} "
+    return out
+
+
 def work(every: list, raws: list[str]) -> dict:
     out = {}
     for line in every:
         raw = raws[line.number - 1]
         if line.plain and line.kind in ("prose", "item") and editable(raw):
             body, kept = protect(ITEM.sub("", raw).strip())
-            out[line.number] = (raw, [s for s in SENTENCE.split(body) if words(s)], kept)
+            out[line.number] = (raw, with_tails(body), kept)
     return out
 
 
@@ -127,10 +160,10 @@ def fix(markdown: str, limits: dict | None = None, parser: Parser | None = None)
     limits = {**LIMITS, **(limits or {})}
     raws, every = markdown.splitlines(), lines(markdown)
     full, todo = crowded(every, limits), work(every, raws)
-    trees = iter((parser or Parser()).parse([s for _, sentences, _ in todo.values() for s in sentences]))
+    trees = iter((parser or Parser()).parse([s for _, sentences, _ in todo.values() for _, s, _ in sentences]))
     for number, (raw, sentences, kept) in todo.items():
         shaped = [next(trees) for _ in sentences]
-        split = needs_split(shaped, sentences, limits)
+        split = needs_split(shaped, [s for _, s, _ in sentences], limits)
         if split or (number in full and (len(sentences) > 1 or not ITEM.match(raw))):
             raws[number - 1] = "\n".join(reflow(raw, shaped, sentences, split, kept) or [raw])
     return "\n".join(raws) + ("\n" if markdown.endswith("\n") else "")

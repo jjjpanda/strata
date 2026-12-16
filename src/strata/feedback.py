@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import dialog
-from .constants import ANSWERS, ASKED, BAND, CLAMP, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
+from .constants import ANSWERS, ASKED, BAND, CLAMP, HARD_MIN_WORDS, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
 
 
 def load(path: Path, default):
@@ -28,8 +28,9 @@ def near(value: float, limit: float, whole: bool) -> bool:
 
 def borderline(result: dict) -> dict:
     limits, defaults = result["limits"], result["defaults"]
+    skipped = {"hard_words"} if result.get("counted_words", HARD_MIN_WORDS) < HARD_MIN_WORDS else set()
     return {rule: value for rule, value in result["values"].items()
-            if limits.get(rule) and near(value, limits[rule], isinstance(defaults.get(rule), int))}
+            if rule not in skipped and limits.get(rule) and near(value, limits[rule], isinstance(defaults.get(rule), int))}
 
 
 def ask(reply: str, result: dict, prefs: Path) -> None:

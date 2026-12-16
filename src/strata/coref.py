@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import hashlib
 import http.client
 import importlib.util
@@ -12,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -157,39 +159,54 @@ def coref_python() -> str | None:
 
 def _clear_stale_lock(lock_path: Path) -> bool:
     try:
-        mtime = lock_path.stat().st_mtime
-    except OSError:
+        if time.time() - lock_path.stat().st_mtime < START_LOCK_TTL:
+            return False
+        lock_path.unlink(missing_ok=True)
+    except FileNotFoundError:
         return True
-    if time.time() - mtime < START_LOCK_TTL:
+    except OSError:
         return False
-    lock_path.unlink(missing_ok=True)
     return True
 
 
-def _acquire_lock(lock_path: Path) -> bool:
+def _acquire_lock(lock_path: Path) -> str | None:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
     for _ in range(2):
         try:
             fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             if not _clear_stale_lock(lock_path):
-                return False
+                return None
             continue
         except OSError:
-            return False
+            return None
         try:
-            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.write(fd, token.encode("ascii"))
         finally:
             os.close(fd)
-        return True
-    return False
+        return token
+    return None
 
 
-def _spawn_daemon(state_path: Path, idle_seconds: float | None) -> subprocess.Popen | None:
+def _owns_lock(lock_path: Path, token: str | None) -> bool:
+    try:
+        return token is not None and lock_path.read_text(encoding="ascii") == token
+    except (OSError, ValueError):
+        return False
+
+
+def _release_lock(lock_path: Path, token: str | None) -> None:
+    if _owns_lock(lock_path, token):
+        with contextlib.suppress(OSError):
+            lock_path.unlink(missing_ok=True)
+
+
+def _spawn_daemon(state_path: Path, idle_seconds: float | None, token: str) -> subprocess.Popen | None:
     py = coref_python()
     if not py:
         return None
-    cmd = [py, str(Path(__file__).resolve()), "--state", str(state_path)]
+    cmd = [py, str(Path(__file__).resolve()), "--state", str(state_path), "--token", token]
     if idle_seconds is not None:
         cmd.extend(["--idle", str(idle_seconds)])
     kwargs: dict = {
@@ -236,14 +253,14 @@ def ensure_running(
     if existing and _is_healthy(existing):
         return existing
     lock = _lock_path(state)
-    if _acquire_lock(lock):
-        proc = _spawn_daemon(state, idle_seconds)
+    if token := _acquire_lock(lock):
+        proc = _spawn_daemon(state, idle_seconds, token)
         if proc is None:
-            lock.unlink(missing_ok=True)
+            _release_lock(lock, token)
             return None
         url = _wait_for_daemon(state, wait, proc)
         if url is None and proc.poll() is not None:
-            lock.unlink(missing_ok=True)
+            _release_lock(lock, token)
         return url
     return _wait_for_daemon(state, wait)
 
@@ -366,13 +383,49 @@ def model_path(target: Path = MODEL_DIR, url: str = MODEL_URL, sha256: str = MOD
     return str(target)
 
 
-def _keep_lock(lock: Path) -> None:
-    while True:
-        try:
+def _keep_lock(lock: Path, token: str, stop: threading.Event) -> None:
+    while _owns_lock(lock, token):
+        with contextlib.suppress(OSError):
             os.utime(lock)
-        except OSError:
+        if stop.wait(LOCK_BEAT):
             return
-        time.sleep(LOCK_BEAT)
+
+
+@contextlib.contextmanager
+def _held(lock: Path, token: str):
+    stop = threading.Event()
+    beat = threading.Thread(target=_keep_lock, args=(lock, token, stop), daemon=True)
+    beat.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        beat.join()
+        _release_lock(lock, token)
+
+
+def _claim_start(state: Path, lock: Path) -> str | None:
+    deadline = time.monotonic() + START_LOCK_TTL + START_WAIT
+    while time.monotonic() < deadline:
+        token = _acquire_lock(lock)
+        url = _state_url(state)
+        if url and _is_healthy(url):
+            _release_lock(lock, token)
+            print(f"strata-coref: already running at {url}", flush=True)
+            return None
+        if token:
+            return token
+        time.sleep(START_POLL)
+    raise SystemExit("strata-coref: another daemon is still starting")
+
+
+def _load_model():
+    import spacy
+    from fastcoref import FCoref
+
+    model = FCoref(model_path(), device="cpu", nlp=spacy.blank("en"))
+    model.predict(texts=["Warm up sentence. It runs fast."])
+    return model
 
 
 def _serve_loop(server: HTTPServer, idle: float, get_last) -> None:
@@ -393,35 +446,31 @@ def serve(
     state_path: Path | None = None,
     idle_seconds: float | None = None,
     model=None,
+    token: str | None = None,
 ) -> None:
     state = state_path or DEFAULT_STATE
     lock = _lock_path(state)
     idle = _default_idle() if idle_seconds is None else idle_seconds
     if port != 0 and _is_healthy(f"http://{host}:{port}/health"):
         _write_state(state, {"url": f"http://{host}:{port}/coref"})
-        lock.unlink(missing_ok=True)
+        _release_lock(lock, token)
         return
-    _acquire_lock(lock)
-    threading.Thread(target=_keep_lock, args=(lock,), daemon=True).start()
-    if model is None:
-        import spacy
-        from fastcoref import FCoref
-
-        model = FCoref(model_path(), device="cpu", nlp=spacy.blank("en"))
-        model.predict(texts=["Warm up sentence. It runs fast."])
+    if not _owns_lock(lock, token):
+        token = _claim_start(state, lock)
+    if token is None:
+        return
     last_activity = [time.monotonic()]
 
     def touch() -> None:
         last_activity[0] = time.monotonic()
 
-    server = _bind_server(host, port, make_handler(model, on_activity=touch))
-    if server is None:
-        _write_state(state, {"url": f"http://{host}:{port}/coref"})
-        lock.unlink(missing_ok=True)
-        return
-    url = f"http://{host}:{server.server_port}/coref"
-    _write_state(state, {"url": url, "pid": os.getpid()})
-    lock.unlink(missing_ok=True)
+    with _held(lock, token):
+        server = _bind_server(host, port, make_handler(model or _load_model(), on_activity=touch))
+        if server is None:
+            _write_state(state, {"url": f"http://{host}:{port}/coref"})
+            return
+        url = f"http://{host}:{server.server_port}/coref"
+        _write_state(state, {"url": url, "pid": os.getpid()})
     touch()
     print(f"strata-coref: {url}", flush=True)
     try:
@@ -433,7 +482,6 @@ def serve(
         saved = _read_state(state)
         if saved and saved.get("pid") == os.getpid() and saved.get("url") == url:
             state.unlink(missing_ok=True)
-        lock.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -442,8 +490,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--state", type=Path, default=None)
     parser.add_argument("--idle", type=float, default=None)
+    parser.add_argument("--token", default=None)
     args = parser.parse_args(argv)
-    serve(port=args.port, host=args.host, state_path=args.state, idle_seconds=args.idle)
+    serve(port=args.port, host=args.host, state_path=args.state, idle_seconds=args.idle, token=args.token)
 
 
 if __name__ == "__main__":

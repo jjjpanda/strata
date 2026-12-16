@@ -1,5 +1,6 @@
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .coref import CorefError
@@ -29,6 +30,8 @@ def analyze(text: str, limits: dict, parser: Parser) -> dict:
 
 
 def handler(limits: dict, parser: Parser):
+    busy = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send(PAGE.read_bytes(), "text/html; charset=utf-8")
@@ -36,7 +39,8 @@ def handler(limits: dict, parser: Parser):
         def do_POST(self):
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
             try:
-                result = analyze(text, limits, parser)
+                with busy:
+                    result = analyze(text, limits, parser)
             except CorefError as error:
                 result = {"error": str(error)}
             self.send(json.dumps(result).encode("utf-8"), "application/json")
@@ -54,7 +58,11 @@ def handler(limits: dict, parser: Parser):
     return Handler
 
 
+def build_server(port: int, limits: dict, parser: Parser) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), handler(limits, parser))
+
+
 def serve(port: int, limits: dict) -> None:
-    server = HTTPServer(("127.0.0.1", port), handler(limits, Parser()))
+    server = build_server(port, limits, Parser())
     print(f"strata: http://127.0.0.1:{port}", flush=True)
     server.serve_forever()

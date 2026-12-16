@@ -77,7 +77,7 @@ Pass `--no-coref` to score from grammar trees alone.
 
 - Auto-starts on `127.0.0.1:8766` when scoring text, exits when idle, and writes `~/.agents/strata-coref.json` (`.starting` lock).
 - The model comes from this repo's releases and is saved in `~/.agents/`.
-- Manual run: `strata coref [--port N] [--idle S]`.
+- Manual run: `strata coref [--port N] [--idle S]`. If another start is under way, it waits for it.
 - Env vars: `STRATA_COREF_URL` (`off` disables), `STRATA_COREF_PYTHON`, `STRATA_COREF_IDLE`.
 
 ## License

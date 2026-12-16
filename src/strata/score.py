@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import coref, macro
-from .constants import HARD_EXAMPLES, HARD_SYLLABLES, LIMITS, LOSS_BELOW
+from .constants import HARD_EXAMPLES, HARD_MIN_WORDS, HARD_SYLLABLES, LIMITS, LOSS_BELOW
 from .text import Unit, blocks, lines, units, words
 from .tree import Parser, Token, Tree
 from .weights import load as load_weights
@@ -36,14 +36,14 @@ class Flags:
                                   "fix": fix, "text": text, "severity": value / self.limits[rule]})
 
 
-def whole(flag: Flags, every: list[str], trees: list) -> float:
+def whole(flag: Flags, every: list[str], trees: list) -> tuple[float, int]:
     tokens = [t for tree in trees for t in tree.tokens if t.form.isalpha()]
     difficult = Counter(t.form.lower() for t in tokens if hard(t))
-    share = sum(difficult.values()) / len(tokens) if tokens else 0
+    share = sum(difficult.values()) / max(len(tokens), HARD_MIN_WORDS)
     flag("reply_words", None, len(every), "Cut the reply to what the user needs.")
     flag("hard_words", None, share,
          f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(HARD_EXAMPLES))}.")
-    return share
+    return share, len(tokens)
 
 
 def clause_groups(unit: Unit, tree: Tree) -> tuple[list[list[int]], list[list]]:
@@ -137,7 +137,7 @@ def score(
     macro_res = macro.analyze(markdown, parsed_units, trees, coref_data, COMMON)
     grouped = [clause_groups(u, t) for u, t in zip(parsed_units, trees)]
     flag, every = Flags(limits), [w for line in parsed for w in words(line.text)]
-    share = whole(flag, every, trees)
+    share, counted = whole(flag, every, trees)
     sentences = [sentence(flag, u, t, groups) for u, t, (groups, _) in zip(parsed_units, trees, grouped)]
     line_ideas(flag, group_ideas(parsed_units, trees, grouped), trees, every)
     block_sizes(flag, parsed)
@@ -146,7 +146,7 @@ def score(
     flag("peak_live", macro_res["peak_line"], macro_res["peak_live"], fix_text)
     flag.problems.sort(key=lambda p: -p["severity"])
     return {"passed": not flag.problems, "loss": loss(flag, weights), "limits": limits, "defaults": LIMITS, "words": len(every),
-            "hard_words": share, "values": flag.values, "sentences": sentences, "problems": flag.problems, "macro": macro_res}
+            "hard_words": share, "counted_words": counted, "values": flag.values, "sentences": sentences, "problems": flag.problems, "macro": macro_res}
 
 
 def shown(value):
