@@ -7,6 +7,7 @@ from spacy.tokens import Doc
 MODEL = "en_core_web_sm"
 RELS = {"dobj": "obj", "dative": "iobj", "nsubjpass": "nsubj", "csubjpass": "csubj", "auxpass": "aux", "relcl": "acl"}
 PREDICATES = {"attr", "acomp"}
+SUBJECTS = {"nsubj", "nsubjpass"}
 CLAUSE = {"advcl", "ccomp", "csubj", "acl", "parataxis"}
 
 
@@ -112,6 +113,38 @@ def lift(tokens: list[Token], child: int, rel: str, old_rel: str) -> None:
     tokens[old - 1].head, tokens[old - 1].rel = child, old_rel
 
 
+def clausal(tokens: list[Token], i: int) -> bool:
+    return tokens[i - 1].upos in ("VERB", "AUX") or any(t.head == i and t.rel in SUBJECTS | {"cop"} for t in tokens)
+
+
+def lift_complement(tokens: list[Token], i: int) -> None:
+    prep = tokens[tokens[i - 1].head - 1]
+    clause = tokens[i - 1].rel == "pcomp" and clausal(tokens, i)
+    outer = "root" if not prep.head else prep.rel if prep.rel != "prep" else "obl"
+    lift(tokens, i, "advcl" if clause and outer not in ("root", "conj") else outer, "mark" if clause else "case")
+
+
+def front(tokens: list[Token], i: int) -> None:
+    root = next(k for k, t in enumerate(tokens, 1) if t.head == 0)
+    head = tokens[i - 1].head
+    if i < root and (head == root or (tokens[head - 1].rel, tokens[head - 1].head) == ("parataxis", root)):
+        for k, t in enumerate(tokens, 1):
+            if k == root or (t.rel, t.head) == ("parataxis", root):
+                t.head, t.rel = i, "parataxis"
+        tokens[i - 1].head, tokens[i - 1].rel = 0, "root"
+
+
+def join(tokens: list[Token], i: int) -> None:
+    cc, first = tokens[i - 1], tokens[tokens[i - 1].head - 1]
+    later = list(enumerate(tokens[i:], i + 1))
+    second = next((k for k, t in later if t.rel == "conj" and t.head == cc.head), 0)
+    if not second and first.rel == "advcl":
+        second = next((k for k, t in later if t.rel == "advcl" and t.head == first.head), 0)
+        if second:
+            tokens[second - 1].head, tokens[second - 1].rel = cc.head, "conj"
+    cc.head = second or cc.head
+
+
 def to_ud(tokens: list[Token]) -> list[Token]:
     for i, t in enumerate(tokens, 1):
         head = tokens[t.head - 1]
@@ -119,16 +152,13 @@ def to_ud(tokens: list[Token]) -> list[Token]:
             lift(tokens, i, head.rel, "cop")
     for i, t in enumerate(tokens, 1):
         if t.rel in ("pobj", "pcomp") and t.head:
-            prep = tokens[t.head - 1]
-            outer = "root" if not prep.head else prep.rel if prep.rel != "prep" else "obl"
-            lift(tokens, i, "advcl" if t.rel == "pcomp" and prep.head else outer, "mark" if t.rel == "pcomp" else "case")
-    for i, t in enumerate(tokens, 1):
-        if t.rel == "ccomp" and i < t.head and tokens[t.head - 1].head == 0:
-            main = tokens[t.head - 1]
-            main.head, main.rel, t.head, t.rel = i, "parataxis", 0, "root"
+            lift_complement(tokens, i)
+    for i in range(len(tokens), 0, -1):
+        if tokens[i - 1].rel == "ccomp":
+            front(tokens, i)
     for i, t in enumerate(tokens, 1):
         if t.rel == "cc":
-            t.head = next((k for k, o in enumerate(tokens[i:], i + 1) if o.rel == "conj" and o.head == t.head), t.head)
+            join(tokens, i)
         t.rel = RELS.get(t.rel, t.rel)
     return tokens
 
