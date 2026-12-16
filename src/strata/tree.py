@@ -1,10 +1,12 @@
 from collections import defaultdict
 from dataclasses import dataclass
-from pathlib import Path
 
-from ufal.udpipe import Model, Pipeline, ProcessingError
+import spacy
+from spacy.tokens import Doc
 
-MODEL = Path(__file__).parent / "models" / "english-ewt-ud-2.5-191206.udpipe"
+MODEL = "en_core_web_sm"
+RELS = {"dobj": "obj", "dative": "iobj", "nsubjpass": "nsubj", "csubjpass": "csubj", "auxpass": "aux", "relcl": "acl"}
+PREDICATES = {"attr", "acomp"}
 CLAUSE = {"advcl", "ccomp", "csubj", "acl", "parataxis"}
 
 
@@ -101,24 +103,47 @@ class Tree:
         return "\n".join(rows)
 
 
+def lift(tokens: list[Token], child: int, rel: str, old_rel: str) -> None:
+    old = tokens[child - 1].head
+    tokens[child - 1].head, tokens[child - 1].rel = tokens[old - 1].head, rel
+    for token in tokens:
+        if token.head == old:
+            token.head = child
+    tokens[old - 1].head, tokens[old - 1].rel = child, old_rel
+
+
+def to_ud(tokens: list[Token]) -> list[Token]:
+    for i, t in enumerate(tokens, 1):
+        head = tokens[t.head - 1]
+        if t.rel in PREDICATES and head.lemma == "be":
+            lift(tokens, i, head.rel, "cop")
+    for i, t in enumerate(tokens, 1):
+        if t.rel in ("pobj", "pcomp") and t.head:
+            prep = tokens[t.head - 1]
+            outer = "root" if not prep.head else prep.rel if prep.rel != "prep" else "obl"
+            lift(tokens, i, "advcl" if t.rel == "pcomp" and prep.head else outer, "mark" if t.rel == "pcomp" else "case")
+    for i, t in enumerate(tokens, 1):
+        if t.rel == "ccomp" and i < t.head and tokens[t.head - 1].head == 0:
+            main = tokens[t.head - 1]
+            main.head, main.rel, t.head, t.rel = i, "parataxis", 0, "root"
+    for i, t in enumerate(tokens, 1):
+        if t.rel == "cc":
+            t.head = next((k for k, o in enumerate(tokens[i:], i + 1) if o.rel == "conj" and o.head == t.head), t.head)
+        t.rel = RELS.get(t.rel, t.rel)
+    return tokens
+
+
 class Parser:
-    def __init__(self, path: Path = MODEL):
-        self.model = Model.load(str(path))
-        if not self.model:
-            raise FileNotFoundError(f"cannot load UDPipe model at {path}")
-        self.pipeline = Pipeline(self.model, "tokenizer=presegmented", Pipeline.DEFAULT, Pipeline.DEFAULT, "conllu")
+    def __init__(self, model: str = MODEL):
+        self.nlp = spacy.load(model, exclude=["ner", "senter"])
+
+    def doc(self, sentence: str) -> Doc:
+        doc = self.nlp.make_doc(" ".join(sentence.split()))
+        for token in doc:
+            token.is_sent_start = token.i == 0
+        return doc
 
     def parse(self, sentences: list[str]) -> list[Tree]:
-        if not sentences:
-            return []
-        error = ProcessingError()
-        conllu = self.pipeline.process("\n".join(sentences), error)
-        if error.occurred():
-            raise RuntimeError(error.message)
-        trees = []
-        for block in conllu.strip().split("\n\n"):
-            rows = [r.split("\t") for r in block.splitlines() if r[:1].isdigit()]
-            trees.append(Tree([Token(c[1], c[2].lower(), c[3], int(c[6]), c[7].split(":")[0]) for c in rows if c[0].isdigit()]))
-        if len(trees) != len(sentences):
-            raise ValueError(f"parser returned {len(trees)} trees for {len(sentences)} sentences")
-        return trees
+        return [Tree(to_ud([Token(t.text, t.lemma_.lower(), t.pos_, 0 if t.head.i == t.i else t.head.i + 1, t.dep_.lower())
+                            for t in doc]))
+                for doc in self.nlp.pipe(map(self.doc, sentences))]

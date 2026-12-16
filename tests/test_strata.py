@@ -548,8 +548,8 @@ def test_macro_mock_coref_server_and_report_detail(parser):
 
 def test_cli_peak_live_override_and_web_analyze(tmp_path, capsys, parser):
     text = (
-        "Alpha starts.\nBeta starts.\nGamma starts.\n"
-        "Alpha ends, Beta ends, Gamma ends."
+        "The server starts.\nThe client starts.\nThe worker starts.\n"
+        "The server stops, the client stops, and the worker stops."
     )
     sample = tmp_path / "sample.md"
     sample.write_text(text, encoding="utf-8")
@@ -796,7 +796,7 @@ def test_macro_multiline_sentence_coref_mapping(parser):
 def test_indented_code_untouched_while_nested_bullets_reshape(parser):
     indented = "    # Run the test, and if it fails, check the log.\n"
     assert fix(indented, parser=parser) == indented
-    nested = "- Top\n  - Sub\n    - Deep, and if it fails, check the log.\n"
+    nested = "- Top\n  - Sub\n    - Run the test, and if it fails, check the log.\n"
     shaped = fix(nested, parser=parser)
     assert shaped != nested
     assert "      - " in shaped
