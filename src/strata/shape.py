@@ -1,6 +1,7 @@
 import re
 
 from .constants import SHAPE_MIN_WORDS, SHAPE_TIGHT_WORDS
+from .markdown import spans
 from .score import LIMITS, PAUSE
 from .text import (
     ARROW,
@@ -20,6 +21,7 @@ from .tree import Parser, Tree
 
 SLOT = re.compile(r"Ph(\d+)q")
 KEEP = re.compile("|".join(p.pattern for p in (CODE, LINK, WIKI, URL, SLOT)))
+EMPHASIS = {"bold", "italic", "bold_italic", "strike"}
 TIGHT = {"acl", "ccomp", "csubj", "xcomp"}
 
 
@@ -101,6 +103,16 @@ def shaped_rows(tree: Tree, part: tuple[str, str, str], split: bool) -> list[tup
     return [*rows[:-1], (rows[-1][0], rows[-1][1] + tail)]
 
 
+def emphasized(text: str) -> str:
+    return "".join(part for part, tag in spans(text.strip()) if tag in EMPHASIS)
+
+
+def intact(raw: str, texts: list[str]) -> bool:
+    if any(text.count("`") % 2 for text in texts):
+        return False
+    return emphasized(ITEM.sub("", raw)) == "".join(emphasized(text) for text in texts)
+
+
 def reflow(raw: str, trees: list[Tree], sentences: list[tuple[str, str, str]], split: bool, kept: list[str]) -> list[str] | None:
     lead = ITEM.match(raw)
     indent = re.match(r"\s*", raw).group(0)
@@ -110,7 +122,7 @@ def reflow(raw: str, trees: list[Tree], sentences: list[tuple[str, str, str]], s
     if lead:
         rows = rows[:1] + [(d + 1, text) for d, text in rows[1:]]
     rows = [(d, SLOT.sub(lambda m: kept[int(m.group(1))], text)) for d, text in nest(rows)]
-    if any(text.count("**") % 2 or text.count("`") % 2 for _, text in rows):
+    if not intact(raw, [text for _, text in rows]):
         return None
     if lead:
         base = indent + " " * (len(lead.group(0)) - len(indent))

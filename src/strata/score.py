@@ -7,7 +7,6 @@ from . import coref, macro
 from .constants import HARD_EXAMPLES, HARD_MIN_WORDS, HARD_SYLLABLES, LIMITS, LOSS_BELOW
 from .text import Unit, blocks, lines, units, words
 from .tree import Parser, Token, Tree
-from .weights import load as load_weights
 
 PAUSE = re.compile(r"[,;:()\u2013\u2014]|\s-\s")
 COMMON = set(Path(__file__).with_name("common.txt").read_text(encoding="utf-8").split())
@@ -120,9 +119,9 @@ def ratio(value: float, limit: float) -> float:
     return 1.0 if value > limit else 0.0
 
 
-def loss(flag: Flags, weights: dict) -> float:
-    excess = sum(weights.get(p["rule"], 1) * (p["severity"] - 1) for p in flag.problems)
-    below = sum(weights.get(rule, 1) * ratio(value, flag.limits[rule]) for rule, value in flag.values.items())
+def loss(flag: Flags) -> float:
+    excess = sum(p["severity"] - 1 for p in flag.problems)
+    below = sum(ratio(value, flag.limits[rule]) for rule, value in flag.values.items())
     return round(excess + LOSS_BELOW * below, 3)
 
 
@@ -130,11 +129,9 @@ def score(
     markdown: str,
     limits: dict | None = None,
     parser: Parser | None = None,
-    weights: dict | None = None,
     coref_url: str | None = None,
     coref_data: dict | None = None,
 ) -> dict:
-    weights = load_weights() if weights is None else weights
     limits = {key: int(value) if isinstance(LIMITS.get(key), int) and float(value).is_integer() else value
               for key, value in {**LIMITS, **(limits or {})}.items()}
     parsed = lines(markdown)
@@ -153,7 +150,7 @@ def score(
     fix_text = f"{macro_res['peak_live']} topics open at once ({names}). Finish one before starting another, or cut side threads."
     flag("peak_live", macro_res["peak_line"], macro_res["peak_live"], fix_text)
     flag.problems.sort(key=lambda p: -p["severity"])
-    return {"passed": not flag.problems, "loss": loss(flag, weights), "limits": limits, "defaults": LIMITS, "words": len(every),
+    return {"passed": not flag.problems, "loss": loss(flag), "limits": limits, "defaults": LIMITS, "words": len(every),
             "hard_words": share, "counted_words": counted, "values": flag.values, "sentences": sentences, "problems": flag.problems, "macro": macro_res}
 
 

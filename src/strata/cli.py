@@ -5,9 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import coref, feedback, picks, weights
-from .constants import COREF_PORT, PICKS, REPLIES, WEIGHTS
-from .harvest import harvest, rescore
+from . import coref, feedback
+from .constants import COREF_PORT
 from .score import LIMITS, report, score
 from .shape import fix
 from .web import serve
@@ -25,15 +24,6 @@ def build() -> argparse.ArgumentParser:
     corefed = commands.add_parser("coref", help="Run the local fastcoref daemon")
     corefed.add_argument("--port", type=int, default=COREF_PORT)
     corefed.add_argument("--idle", type=float, default=None)
-    harvested = commands.add_parser("harvest", help="Score agent replies from local transcripts")
-    harvested.add_argument("--limit", type=int, help="Score at most this many new replies")
-    harvested.add_argument("--out", type=Path, default=REPLIES)
-    fitted = commands.add_parser("weights", help="Fit rule weights from your picks")
-    fitted.add_argument("--picks", type=Path, default=PICKS)
-    fitted.add_argument("--out", type=Path, default=WEIGHTS)
-    rescored = commands.add_parser("rescore", help="Recompute saved reply and pick values")
-    rescored.add_argument("--replies", type=Path, default=REPLIES)
-    rescored.add_argument("--picks", type=Path, default=PICKS)
     for name in ("check", "score", "fix", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
@@ -43,7 +33,7 @@ def build() -> argparse.ArgumentParser:
         command.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
         for key in LIMITS:
             command.add_argument(f"--{key.replace('_', '-')}", type=float, dest=key)
-    for name in ("check", "score", "fix", "loss", "serve", "harvest", "rescore"):
+    for name in ("check", "score", "fix", "loss", "serve"):
         commands.choices[name].add_argument("--no-coref", action="store_true", help="Score without fastcoref")
     return parser
 
@@ -65,8 +55,6 @@ def run(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "coref":
         return daemon(args)
-    if args.command in ("harvest", "weights", "rescore"):
-        return learned(args)
     prefs = {key: value for key, value in feedback.load(args.prefs, {}).items() if key in LIMITS}
     if args.command == "serve":
         serve(args.port, prefs)
@@ -74,22 +62,6 @@ def run(argv: list[str] | None = None) -> int:
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}
     return fixed(args, reply, limits) if args.command == "fix" else checked(args, reply, limits)
-
-
-def learned(args) -> int:
-    if args.command == "harvest":
-        print(f"strata: {harvest(Path.home(), args.out, args.limit)} new replies in {args.out}")
-        return 0
-    if args.command == "rescore":
-        n_replies, n_picks = rescore(args.replies, args.picks)
-        print(json.dumps({"replies": n_replies, "picks": n_picks}, indent=2))
-        return 0
-    chosen = [p for p in picks.history(args.picks) if p.get("chosen") is not None]
-    fit = weights.fit(chosen)
-    if chosen:
-        weights.save(fit, args.out)
-    print(json.dumps({"picks": len(chosen), "weights": fit}, indent=2))
-    return 0
 
 
 def checked(args, reply: str, limits: dict) -> int:

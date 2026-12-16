@@ -53,8 +53,7 @@ Default limits:
 
 - `score` — full JSON output, plus a `fixed` reshape on failure.
 - `fix` — puts each clause on a nested bullet (`--write` edits in place).
-- `loss` — prints the weighted loss score.
-- `harvest`, `weights`, `rescore` — score transcripts, fit rule weights, and rescore saved data under `~/.agents/`.
+- `loss` — prints the loss score.
 
 Run `strata --help` for all flags. `check` and `fix` exit 3 when the reply fails. Every command exits 1 on an error.
 
