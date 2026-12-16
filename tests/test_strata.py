@@ -327,9 +327,29 @@ def test_prepositional_phrases_are_not_clauses(parser, text):
      "- It failed;\n  - we retried;\n  - it passed;\n  - we left."),
     ("It failed, we retried, it passed, we left.",
      "- It failed,\n  - we retried,\n  - it passed,\n  - we left."),
+    ("Run the test before checking the log and before the server starts up.",
+     "- Run the test\n  - before checking the log\n  - and before the server starts up."),
+    ("Use the cache, then check the log and report any errors.",
+     "- Use the cache,\n- then check the log\n- and report any errors."),
 ])
 def test_fix_splits_joined_gerunds_and_spliced_clauses(parser, text, shaped):
     assert fix(text, parser=parser) == shaped
+
+
+@pytest.mark.parametrize("text, ideas", [
+    ("Run it if the test passes and if the server starts.", 3),
+    ("Run the test because the cache was stale and because the disk was full.", 3),
+    ("Run the test and if it fails check the log.", 3),
+    ("Stop the server, then delete the cache, then restart it.", 3),
+])
+def test_joined_and_sequential_clauses_count_once(parser, text, ideas):
+    assert score(text, parser=parser)["values"]["line_ideas"] == ideas
+
+
+def test_leading_conjunction_stays_on_its_clause(parser):
+    tree = parser.parse(["But the server failed and we had to restart because it stopped."])[0]
+    assert tree.split_point() == "and we had to"
+    assert "But the server failed" in tree.diagram()
 
 
 def test_fix_keeps_code_links_and_items(parser):

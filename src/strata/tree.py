@@ -30,7 +30,7 @@ class Tree:
             self.kids[t.head].append(i)
         self.clauses = [i for i in range(1, len(self.tokens) + 1) if self.is_clause(i)]
         self.owner = {i: self.clause_of(i) for i in range(1, len(self.tokens) + 1)}
-        self.hidden = {c: m for c in self.clauses if self.token(c).rel == "conj"
+        self.hidden = {c: m for c in self.clauses if self.token(c).rel == "conj" and not self.marked(self.token(c).head)
                        for m in self.kids[c] if m < c and self.token(m).rel == "mark" and self.token(m).upos == "SCONJ"}
 
     def token(self, i: int) -> Token:
@@ -41,6 +41,9 @@ class Tree:
         if t.head == 0 or t.rel in CLAUSE:
             return True
         return t.rel == "conj" and (t.upos in ("VERB", "AUX") or any(self.token(k).rel in ("nsubj", "cop") for k in self.kids[i]))
+
+    def marked(self, i: int) -> bool:
+        return any(k < i and (self.token(k).rel == "mark" or self.token(k).upos == "SCONJ") for k in self.kids[i])
 
     def clause_of(self, i: int) -> int:
         while i and not self.is_clause(i):
@@ -134,8 +137,20 @@ def front(tokens: list[Token], i: int) -> None:
         tokens[i - 1].head, tokens[i - 1].rel = 0, "root"
 
 
+def sequence(tokens: list[Token], i: int) -> None:
+    head = tokens[i - 1].head
+    comma = max((k for k, t in enumerate(tokens[:i], 1) if t.form == ","), default=0)
+    between = tokens[comma:i - 1]
+    if 0 < head < comma and clausal(tokens, head) and clausal(tokens, i) and all(t.upos == "ADV" or t.head == i for t in between):
+        tokens[i - 1].rel = "conj"
+        for t in between:
+            t.head = i
+
+
 def join(tokens: list[Token], i: int) -> None:
     cc, first = tokens[i - 1], tokens[tokens[i - 1].head - 1]
+    if i < cc.head:
+        return
     later = list(enumerate(tokens[i:], i + 1))
     second = next((k for k, t in later if t.rel == "conj" and t.head == cc.head), 0)
     if not second and first.rel == "advcl":
@@ -156,6 +171,9 @@ def to_ud(tokens: list[Token]) -> list[Token]:
     for i in range(len(tokens), 0, -1):
         if tokens[i - 1].rel == "ccomp":
             front(tokens, i)
+    for i, t in enumerate(tokens, 1):
+        if t.rel == "dep":
+            sequence(tokens, i)
     for i, t in enumerate(tokens, 1):
         if t.rel == "cc":
             join(tokens, i)
