@@ -8,7 +8,8 @@ from .constants import (
     DRAWING_LETTERS,
 )
 
-FENCE = re.compile(r"^\s*(```|~~~)")
+OPEN_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+CLOSE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})[ \t]*$")
 ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+")
 QUOTE = re.compile(r"^\s*(?:>\s?)+")
@@ -103,6 +104,38 @@ def line_kind(line: str) -> str:
     return "item" if ITEM.match(line) or TREE.match(line) else "prose"
 
 
+def _split_located(text: str) -> list[tuple[int, str]]:
+    out = []
+    for p_start, part in iter_split(ARROW, text):
+        for s_start, seg in iter_split(SENTENCE, part):
+            flat = " ".join(seg.split())
+            if words(flat):
+                out.append((p_start + s_start + (len(seg) - len(seg.lstrip())), flat))
+    return out
+
+
+def _quote_gaps(text: str) -> tuple[str, list[tuple[int, int]]]:
+    gaps: list[tuple[int, int]] = []
+    shift = 0
+    for m in QUOTED.finditer(text):
+        nl_count = m.group(0).count("\n")
+        delta = (m.end() - m.start()) - nl_count
+        gaps.append((m.start() - shift + nl_count, delta))
+        shift += delta
+    outer = QUOTED.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    return outer, gaps
+
+
+def source_offset(pos: int, gaps: list[tuple[int, int]]) -> int:
+    shift = 0
+    for cut, delta in gaps:
+        if pos >= cut:
+            shift += delta
+        else:
+            break
+    return pos + shift
+
+
 def read(number: int, raw: str, fenced: bool, code_block: bool = False) -> Line:
     line = WIKI.sub(r"\1", QUOTE.sub("", raw))
     if line.strip().startswith("|") or DATA.match(line):
@@ -115,28 +148,126 @@ def read(number: int, raw: str, fenced: bool, code_block: bool = False) -> Line:
         return Line(number, "break", "")
     kind = line_kind(line)
     text = clean(TREE.sub("", ITEM.sub("", HEADING.sub("", line))))
-    quoted = [s for m in QUOTED.finditer(text) for s in split(m.group(1) or m.group(2))]
-    outer = " ".join(QUOTED.sub("", text).split())
-    return Line(number, kind, text, split(outer) + quoted, set(quoted), plain)
+    outer, gaps = _quote_gaps(text)
+    items = [(source_offset(off, gaps), s) for off, s in _split_located(outer)]
+    quoted = []
+    for m in QUOTED.finditer(text):
+        inner = m.group(1) or m.group(2)
+        c_start = m.start(1) if m.group(1) is not None else m.start(2)
+        for off, s in _split_located(inner):
+            items.append((c_start + off, s))
+            quoted.append(s)
+    sentences = [s for _, s in sorted(items, key=lambda item: item[0])]
+    return Line(number, kind, text, sentences, set(quoted), plain)
+
+
+def indent_width(raw: str) -> int:
+    col = 0
+    for ch in raw:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+    return col
+
+
+def _block_code_lines(raws: list[str], ranges: list[range] | list[list[int]]) -> set[int]:
+    code_lines: set[int] = set()
+    for r in ranges:
+        nonempty = [raws[i] for i in r if raws[i].strip()]
+        if nonempty and sum(is_code(line) for line in nonempty) * 2 >= len(nonempty):
+            code_lines.update(r)
+    return code_lines
+
+
+def _fenced_ranges(raws: list[str]) -> tuple[set[int], set[int], set[int]]:
+    fence_set: set[int] = set()
+    ranges: list[range] = []
+    opened: tuple[str, int, int] | None = None
+    for i, raw in enumerate(raws):
+        if opened is not None:
+            m = CLOSE_FENCE.match(raw)
+            if m and m.group(1)[0] == opened[0] and len(m.group(1)) >= opened[1]:
+                fence_set.update((opened[2], i))
+                ranges.append(range(opened[2] + 1, i))
+                opened = None
+        else:
+            m = OPEN_FENCE.match(raw)
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                opened = (m.group(1)[0], len(m.group(1)), i)
+    if opened is not None:
+        fence_set.add(opened[2])
+        ranges.append(range(opened[2] + 1, len(raws)))
+    fenced_lines = {i for r in ranges for i in r}
+    return fence_set, fenced_lines, _block_code_lines(raws, ranges)
+
+
+def _pop_list_cols(raw: str, w: int, in_para: bool, list_cols: list[int]) -> None:
+    if in_para and not (HEADING.match(raw) or QUOTE.match(raw) or ITEM.match(raw)):
+        return
+    while list_cols and w < list_cols[-1]:
+        list_cols.pop()
+
+
+def _step_non_code(raw: str, w: int, list_cols: list[int]) -> bool:
+    m_item = ITEM.match(raw)
+    if m_item:
+        col = len(m_item.group(0).expandtabs(4))
+        while list_cols and col <= list_cols[-1]:
+            list_cols.pop()
+        list_cols.append(col)
+        return True
+    if HEADING.match(raw) or QUOTE.match(raw):
+        if HEADING.match(raw) and w == 0:
+            list_cols.clear()
+        return False
+    return True
+
+
+def _indented_code(raws: list[str], skip: set[int]) -> tuple[set[int], set[int]]:
+    indented: set[int] = set()
+    runs: list[list[int]] = []
+    in_para = False
+    in_code = False
+    list_cols: list[int] = []
+    for i, raw in enumerate(raws):
+        if i in skip:
+            in_para = in_code = False
+            if raw.strip():
+                _pop_list_cols(raw, indent_width(raw), in_para, list_cols)
+            continue
+        if not raw.strip():
+            in_para = False
+            continue
+        w = indent_width(raw)
+        _pop_list_cols(raw, w, in_para, list_cols)
+        threshold = (list_cols[-1] + 4) if list_cols else 4
+        if (in_code or not in_para) and w >= threshold:
+            indented.add(i)
+            if not in_code:
+                runs.append([])
+            runs[-1].append(i)
+            in_code, in_para = True, False
+        else:
+            in_code = False
+            in_para = _step_non_code(raw, w, list_cols)
+    return indented, _block_code_lines(raws, runs)
 
 
 def lines(markdown: str) -> list[Line]:
     raws = markdown.splitlines()
-    fences = [i for i, raw in enumerate(raws) if FENCE.match(raw)]
-    pairs = list(zip(fences[0::2], fences[1::2]))
-    fence_set = {i for pair in pairs for i in pair}
-    code_lines = set()
-    for start, end in pairs:
-        nonempty = [raws[i] for i in range(start + 1, end) if raws[i].strip()]
-        if nonempty and sum(is_code(r) for r in nonempty) * 2 >= len(nonempty):
-            code_lines.update(range(start + 1, end))
-    out, fenced = [], False
+    fence_set, fenced_lines, fence_code = _fenced_ranges(raws)
+    indented, indent_code = _indented_code(raws, fence_set | fenced_lines)
+    code_lines = fence_code | indent_code
+    out = []
     for number, raw in enumerate(raws, 1):
-        if number - 1 in fence_set:
-            fenced = not fenced
+        idx = number - 1
+        if idx in fence_set:
             out.append(Line(number, "break", ""))
         else:
-            out.append(read(number, raw, fenced, (number - 1) in code_lines))
+            out.append(read(number, raw, idx in fenced_lines or idx in indented, idx in code_lines))
     return out
 
 
@@ -148,7 +279,7 @@ def iter_split(pattern: re.Pattern, text: str):
     yield pos, text[pos:]
 
 
-def piece_units(text: str, run: list[Line], base: int, alone: bool) -> list[Unit]:
+def located_units(text: str, run: list[Line], base: int, alone: bool) -> list[tuple[int, Unit]]:
     out = []
     for p_start, part in iter_split(ARROW, text):
         for s_start, seg in iter_split(SENTENCE, part):
@@ -156,16 +287,22 @@ def piece_units(text: str, run: list[Line], base: int, alone: bool) -> list[Unit
             spans = [(run[row + k].number, p.strip()) for k, p in enumerate(seg.split("\n")) if p.strip()]
             flat = " ".join(p for _, p in spans)
             if words(flat):
-                out.append(Unit(spans[0][0], "prose", flat, spans, alone))
+                offset = p_start + s_start + (len(seg) - len(seg.lstrip()))
+                out.append((offset, Unit(spans[0][0], "prose", flat, spans, alone)))
     return out
 
 
 def prose_units(run: list[Line]) -> list[Unit]:
     joined = "\n".join(line.text for line in run)
-    quoted = [u for m in QUOTED.finditer(joined)
-              for u in piece_units(m.group(1) or m.group(2), run, joined[:m.start()].count("\n"), True)]
-    outer = QUOTED.sub(lambda m: "\n" * m.group(0).count("\n"), joined)
-    return piece_units(outer, run, 0, False) + quoted
+    outer, gaps = _quote_gaps(joined)
+    items = [(source_offset(off, gaps), u) for off, u in located_units(outer, run, 0, False)]
+    for m in QUOTED.finditer(joined):
+        inner = m.group(1) or m.group(2)
+        c_start = m.start(1) if m.group(1) is not None else m.start(2)
+        base = joined[:m.start()].count("\n")
+        for off, u in located_units(inner, run, base, True):
+            items.append((c_start + off, u))
+    return [u for _, u in sorted(items, key=lambda item: item[0])]
 
 
 def units(parsed: list[Line]) -> list[Unit]:

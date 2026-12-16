@@ -112,11 +112,12 @@ def checked(args, reply: str, limits: dict) -> int:
 
 def fixed(args, reply: str, limits: dict) -> int:
     shaped = fix(reply, limits)
+    passed = score(shaped, limits)["passed"]
     if args.write and args.file != "-":
         Path(args.file).write_text(shaped, encoding="utf-8")
     else:
         print(shaped, end="")
-    return 0 if score(shaped, limits)["passed"] else REPLY_FAILED
+    return 0 if passed else REPLY_FAILED
 
 
 def main() -> None:

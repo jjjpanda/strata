@@ -112,10 +112,10 @@ def reflow(raw: str, trees: list[Tree], sentences: list[tuple[str, str, str]], s
     rows = [(d, SLOT.sub(lambda m: kept[int(m.group(1))], text)) for d, text in nest(rows)]
     if any(text.count("**") % 2 or text.count("`") % 2 for _, text in rows):
         return None
-    out = [f"{indent}{'  ' * d}- {text}" for d, text in rows]
     if lead:
-        out[0] = f"{lead.group(0)}{rows[0][1]}"
-    return out
+        base = indent + " " * (len(lead.group(0)) - len(indent))
+        return [f"{lead.group(0)}{rows[0][1]}"] + [f"{base}{'  ' * (d - 1)}- {text}" for d, text in rows[1:]]
+    return [f"{indent}{'  ' * d}- {text}" for d, text in rows]
 
 
 def editable(raw: str) -> bool:

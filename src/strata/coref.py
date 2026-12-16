@@ -90,12 +90,18 @@ def _http_json(
     read_timeout: float = READ_TIMEOUT,
 ) -> dict | None:
     parts = urllib.parse.urlsplit(target)
-    if not parts.hostname:
+    scheme = (parts.scheme or "http").lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
         return None
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
-    conn = http.client.HTTPConnection(parts.hostname, parts.port or DEFAULT_PORT, timeout=CONNECT_TIMEOUT)
+    conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(parts.hostname, port, timeout=CONNECT_TIMEOUT)
     try:
         conn.connect()
         if conn.sock is not None:

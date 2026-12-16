@@ -31,9 +31,11 @@ class Flags:
 
     def __call__(self, rule, line, value, fix, text=""):
         self.values[rule] = max(self.values.get(rule, 0), value)
-        if value > self.limits[rule]:
-            self.problems.append({"rule": rule, "line": line, "value": value, "limit": self.limits[rule],
-                                  "fix": fix, "text": text, "severity": value / self.limits[rule]})
+        limit = self.limits[rule]
+        if value > limit:
+            severity = value / limit if limit > 0 else 1 + value / (LIMITS.get(rule) or 1)
+            self.problems.append({"rule": rule, "line": line, "value": value, "limit": limit,
+                                  "fix": fix, "text": text, "severity": severity})
 
 
 def whole(flag: Flags, every: list[str], trees: list) -> tuple[float, int]:
@@ -112,9 +114,15 @@ def block_sizes(flag: Flags, parsed: list) -> None:
         flag("block_lines", block[0].number, len(block), f"Add a blank line or bullets inside {span}.")
 
 
+def ratio(value: float, limit: float) -> float:
+    if limit > 0:
+        return min(value / limit, 1)
+    return 1.0 if value > limit else 0.0
+
+
 def loss(flag: Flags, weights: dict) -> float:
     excess = sum(weights.get(p["rule"], 1) * (p["severity"] - 1) for p in flag.problems)
-    below = sum(weights.get(rule, 1) * min(value / flag.limits[rule], 1) for rule, value in flag.values.items())
+    below = sum(weights.get(rule, 1) * ratio(value, flag.limits[rule]) for rule, value in flag.values.items())
     return round(excess + LOSS_BELOW * below, 3)
 
 

@@ -3,7 +3,7 @@ import itertools
 import re
 from collections import defaultdict
 
-from .text import CODE, LINK, QUOTE, URL, WIKI, Unit, inline_code
+from .text import CODE, LINK, QUOTE, QUOTED, URL, WIKI, Unit, inline_code
 from .tree import Tree
 
 HEAD_SKIP_RELS = {"compound", "flat", "fixed", "goeswith"}
@@ -48,18 +48,26 @@ def norm_hyphen(s: str) -> str:
     return re.sub(r"\s*-\s*", "-", s.lower().strip())
 
 
-def line_placeholders(markdown: str) -> tuple[dict[int, list[str]], dict[int, int]]:
-    code_map: dict[int, list[str]] = {}
-    url_counts: dict[int, int] = {}
+def line_placeholders(
+    markdown: str,
+) -> tuple[dict[tuple[int, bool | None], list[str]], dict[tuple[int, bool | None], int]]:
+    code_map: dict[tuple[int, bool | None], list[str]] = defaultdict(list)
+    url_counts: dict[tuple[int, bool | None], int] = defaultdict(int)
     for num, raw in enumerate(markdown.splitlines(), 1):
-        s = WIKI.sub(r"\1", QUOTE.sub("", raw))
-        url_counts[num] = len(list(URL.finditer(s)))
-        s = LINK.sub(r"\1", URL.sub("link", s))
-        codes = []
+        s = LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw)))
+        q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
+        for m in URL.finditer(s):
+            in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
+            url_counts[(num, None)] += 1
+            url_counts[(num, in_q)] += 1
+        s = URL.sub("link", s)
+        q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
         for m in CODE.finditer(s):
             if inline_code(m) == "code":
-                codes.append(" ".join(m.group(0)[1:-1].split()))
-        code_map[num] = codes
+                lbl = " ".join(m.group(0)[1:-1].split())
+                in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
+                code_map[(num, None)].append(lbl)
+                code_map[(num, in_q)].append(lbl)
     return code_map, url_counts
 
 
@@ -76,19 +84,32 @@ def ordered_clauses(tree: Tree) -> list[list[int]]:
     return [idxs for _, idxs in items]
 
 
-def _token_maps(tree: Tree, unit_codes: list[str], unit_urls: int) -> tuple[dict[int, str], set[int]]:
+def _token_maps(
+    unit: Unit,
+    tree: Tree,
+    tok_lines: list[int],
+    code_map: dict[tuple[int, bool | None], list[str]],
+    url_counts: dict[tuple[int, bool | None], int],
+    code_pos: dict[tuple[int, bool | None], int],
+    url_pos: dict[tuple[int, bool | None], int],
+) -> tuple[dict[int, str], set[int]]:
     tok_code_label: dict[int, str] = {}
     tok_is_url: set[int] = set()
-    code_cursor = 0
-    url_cursor = 0
+    scope = None if unit.kind == "cell" else unit.alone
     for i, t in enumerate(tree.tokens, 1):
+        key = (tok_lines[i - 1], scope)
         low = t.form.lower()
-        if low == "code" and code_cursor < len(unit_codes):
-            tok_code_label[i] = f"`{unit_codes[code_cursor]}`"
-            code_cursor += 1
-        elif low == "link" and url_cursor < unit_urls:
-            tok_is_url.add(i)
-            url_cursor += 1
+        if low == "code":
+            codes = code_map.get(key, [])
+            pos = code_pos[key]
+            if pos < len(codes):
+                tok_code_label[i] = f"`{codes[pos]}`"
+                code_pos[key] = pos + 1
+        elif low == "link":
+            pos = url_pos[key]
+            if pos < url_counts.get(key, 0):
+                tok_is_url.add(i)
+                url_pos[key] = pos + 1
     return tok_code_label, tok_is_url
 
 
@@ -136,12 +157,12 @@ def _unit_token_lines(unit: Unit, tree: Tree) -> list[int]:
 
 def extract_clauses(markdown: str, parsed_units: list[Unit], trees: list[Tree]) -> list[dict]:
     code_map, url_counts = line_placeholders(markdown)
+    code_pos: dict[tuple[int, bool | None], int] = defaultdict(int)
+    url_pos: dict[tuple[int, bool | None], int] = defaultdict(int)
     clauses = []
     for unit, tree in zip(parsed_units, trees):
-        unit_codes = [c for ln_no, _ in unit.spans for c in code_map.get(ln_no, [])]
-        unit_urls = sum(url_counts.get(ln_no, 0) for ln_no, _ in unit.spans)
-        tok_code_label, tok_is_url = _token_maps(tree, unit_codes, unit_urls)
         tok_lines = _unit_token_lines(unit, tree)
+        tok_code_label, tok_is_url = _token_maps(unit, tree, tok_lines, code_map, url_counts, code_pos, url_pos)
         for idxs in ordered_clauses(tree):
             raw_txt, ud_heads = _clause_heads(tree, idxs, tok_code_label, tok_is_url)
             c_lines = {tok_lines[i - 1] for i in idxs}

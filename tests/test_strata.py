@@ -945,3 +945,149 @@ def test_macro_multiline_sentence_coref_mapping(parser):
     assert gw_topics[0]["last_line"] == 5
 
 
+def test_indented_code_untouched_while_nested_bullets_reshape(parser):
+    indented = "    # Run the test, and if it fails, check the log.\n"
+    assert fix(indented, parser=parser) == indented
+    nested = "- Top\n  - Sub\n    - Deep, and if it fails, check the log.\n"
+    shaped = fix(nested, parser=parser)
+    assert shaped != nested
+    assert "      - " in shaped
+
+
+def test_fence_in_nested_list_is_untouched(parser):
+    text = "- Top\n  - Sub\n    ```python\n    # Run the test, and if it fails, check the log.\n    ```\n"
+    assert fix(text, parser=parser) == text
+
+
+@pytest.mark.parametrize("lead", ["1. Top\n\n", "10. Top\n\n", "- Top\n\n", "- Top\n  - Sub\n    ```\n    x = 1\n    ```\n\n"])
+@pytest.mark.parametrize("mark", ["", "- "])
+def test_indented_list_text_is_prose(lead, mark):
+    last = lines(f"{lead}    {mark}Run foo.py now.\n")[-1]
+    assert last.plain and last.text == "Run foo.py now."
+
+
+def test_mismatched_fences_keep_inner_lines_untouched(parser):
+    mixed = "```\n~~~\nRun the test, and if it fails, check the log.\n~~~\n```\n"
+    assert fix(mixed, parser=parser) == mixed
+    four_ticks = "````\n```\nRun the test, and if it fails, check the log.\n```\n````\n"
+    assert fix(four_ticks, parser=parser) == four_ticks
+
+
+def test_ordered_list_indents_nested_bullets_by_marker_width(parser):
+    import mistune
+
+    src = "1. Run the test, and if it fails, check the log."
+    out = fix(src, parser=parser)
+    child_lines = [ln for ln in out.splitlines()[1:] if ln.strip()]
+    assert child_lines and all(ln.startswith("   - ") for ln in child_lines)
+    ast = mistune.create_markdown(renderer="ast")(out)
+    assert len(ast) == 1 and ast[0]["type"] == "list" and ast[0]["attrs"]["ordered"] is True
+    children = ast[0]["children"][0]["children"]
+    assert any(node["type"] == "list" and node["attrs"]["ordered"] is False for node in children)
+
+
+def test_quoted_sentences_preserve_source_order(parser):
+    text = 'He said "Alice starts now".\nAlice left.'
+    res = score(text, parser=parser, coref_data=None)
+    alice_topics = [tp for tp in res["macro"]["topics"] if tp["label"] == "alice"]
+    assert len(alice_topics) == 1
+    assert alice_topics[0]["first_line"] == 1
+    assert alice_topics[0]["last_line"] == 2
+    assert res["macro"]["peak_live"] == 1
+
+
+def test_inline_code_maps_to_specific_clause(parser):
+    from strata.text import units
+
+    two_codes = "`alpha.py` failed. `beta.py` failed."
+    res = score(two_codes, parser=parser, coref_data=None)
+    assert res["macro"]["topics"] == []
+
+    wrapped = 'He said "fix `alpha.py` soon" and edited `beta.py`.'
+    parsed_units = units(lines(wrapped))
+    trees = parser.parse([u.text for u in parsed_units])
+    clauses = macro.extract_clauses(wrapped, parsed_units, trees)
+    clause_by_text = {c["text"]: c for c in clauses}
+    assert any("`beta.py`" in txt and "`alpha.py`" not in txt for txt in clause_by_text)
+    assert any("`alpha.py`" in txt and "`beta.py`" not in txt for txt in clause_by_text)
+
+
+def test_coref_http_json_selects_scheme_and_rejects_unsupported(monkeypatch):
+    import http.client
+
+    calls = []
+
+    class FakeResp:
+        status = 200
+
+        def read(self):
+            return b'{"ok": true}'
+
+    def fake_conn(kind):
+        class Conn:
+            sock = None
+
+            def __init__(self, host, port=None, timeout=None):
+                calls.append((kind, host, port))
+
+            def connect(self):
+                pass
+
+            def request(self, method, path, body=None, headers=None):
+                pass
+
+            def getresponse(self):
+                return FakeResp()
+
+            def close(self):
+                pass
+
+        return Conn
+
+    monkeypatch.setattr(http.client, "HTTPConnection", fake_conn("http"))
+    monkeypatch.setattr(http.client, "HTTPSConnection", fake_conn("https"))
+    assert coref._http_json("GET", "https://coref.example.com/coref") == {"ok": True}
+    assert coref._http_json("GET", "https://coref.example.com:8443/coref") == {"ok": True}
+    assert coref._http_json("GET", "http://127.0.0.1:8766/coref") == {"ok": True}
+    assert coref._http_json("GET", "ftp://example.com/coref") is None
+    assert calls == [
+        ("https", "coref.example.com", None),
+        ("https", "coref.example.com", 8443),
+        ("http", "127.0.0.1", 8766),
+    ]
+
+
+def test_zero_valued_limits_handle_pass_and_fail(parser):
+    import math
+
+    ok = score("Run it.", {"hard_words": 0}, parser=parser)
+    assert ok["passed"] and math.isfinite(ok["loss"])
+    bad = score("Kubernetes necessitates comprehensive documentation.", {"hard_words": 0}, parser=parser)
+    assert not bad["passed"] and math.isfinite(bad["loss"]) and bad["loss"] > 0
+    hw = [p for p in bad["problems"] if p["rule"] == "hard_words"][0]
+    assert hw["severity"] > 1
+
+
+def test_fix_write_scores_before_modifying_file(tmp_path, monkeypatch):
+    src = tmp_path / "note.md"
+    original = "Run the test, and if it fails, check the log.\n"
+    src.write_text(original, encoding="utf-8")
+
+    def boom(*args, **kwargs):
+        raise coref.CorefError("not ready")
+
+    monkeypatch.setenv("STRATA_COREF_URL", "http://127.0.0.1:1/coref")
+    with monkeypatch.context() as m:
+        m.setattr(coref, "predict", boom)
+        with pytest.raises(coref.CorefError):
+            run(["fix", str(src), "--write"])
+    assert src.read_text(encoding="utf-8") == original
+
+    many = tmp_path / "many.md"
+    many.write_text("One.\nTwo.\nThree.\nFour.\nFive.\n", encoding="utf-8")
+    assert run(["fix", str(many), "--write", "--block-lines", "4", "--no-coref"]) == 3
+    assert many.read_text(encoding="utf-8").startswith("- One.")
+
+
+
+
