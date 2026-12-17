@@ -121,6 +121,14 @@ def clausal(tokens: list[Token], i: int) -> bool:
     return tokens[i - 1].upos in ("VERB", "AUX") or any(t.head == i and t.rel in SUBJECTS | {"cop"} for t in tokens)
 
 
+def lift_lets(tokens: list[Token]) -> None:
+    for i, t in enumerate(tokens, 1):
+        if t.rel == "ccomp" and 0 < t.head < i and tokens[t.head - 1].form.lower() == "let":
+            us = tokens[t.head]
+            if us.form.lower() in ("'s", "\u2019s") and us.head in (t.head, i):
+                lift(tokens, i, tokens[t.head - 1].rel, "aux")
+
+
 def lift_complement(tokens: list[Token], i: int) -> None:
     prep = tokens[tokens[i - 1].head - 1]
     clause = tokens[i - 1].rel == "pcomp" and clausal(tokens, i)
@@ -178,18 +186,31 @@ def attach_subord(tokens: list[Token], i: int, head: int, second: int) -> None:
             tokens[second - 1].head = prev
 
 
+def join_target(tokens: list[Token], i: int, head: int) -> int:
+    return next((k for k, t in enumerate(tokens[i:], i + 1) if t.rel == "conj" and t.head == head), 0)
+
+
+def join_advcl(tokens: list[Token], i: int, cc: Token, first: Token) -> int:
+    if marked(tokens, cc.head):
+        second = next((k for k, t in enumerate(tokens[i:], i + 1)
+                       if t.rel == "advcl" and t.head in (first.head, cc.head)), 0)
+        if second:
+            tokens[second - 1].head, tokens[second - 1].rel = cc.head, "conj"
+        return second
+    return first.head if first.head > i else 0
+
+
 def join(tokens: list[Token], i: int) -> None:
     cc, first = tokens[i - 1], tokens[tokens[i - 1].head - 1]
     if i < cc.head:
         return
-    later = list(enumerate(tokens[i:], i + 1))
-    second = next((k for k, t in later if t.rel == "conj" and t.head == cc.head), 0)
+    second = join_target(tokens, i, cc.head)
     if second:
         attach_subord(tokens, i, cc.head, second)
     elif first.rel == "advcl":
-        second = next((k for k, t in later if t.rel == "advcl" and t.head in (first.head, cc.head)), 0)
-        if second:
-            tokens[second - 1].head, tokens[second - 1].rel = cc.head, "conj"
+        second = join_advcl(tokens, i, cc, first)
+    if not second and 0 < first.head < i:
+        second = join_target(tokens, i, first.head)
     cc.head = second or cc.head
 
 
@@ -198,6 +219,7 @@ def to_ud(tokens: list[Token]) -> list[Token]:
         head = tokens[t.head - 1]
         if t.rel in PREDICATES and head.lemma == "be":
             lift(tokens, i, head.rel, "cop")
+    lift_lets(tokens)
     for i, t in enumerate(tokens, 1):
         if t.rel in ("pobj", "pcomp") and t.head:
             lift_complement(tokens, i)

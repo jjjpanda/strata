@@ -1000,5 +1000,48 @@ def test_fix_write_scores_before_modifying_file(tmp_path, monkeypatch):
     assert many.read_text(encoding="utf-8").startswith("- One.")
 
 
+@pytest.mark.parametrize("text, shaped", [
+    ("Now let's run the tests on the server and check the logs.",
+     "- Now let's run the tests on the server\n- and check the logs."),
+    ("Let's run the tests on the server and check the logs.",
+     "- Let's run the tests on the server\n- and check the logs."),
+    ("First, let's fix the parser, and then let's run the tests on the server.",
+     "- First, let's fix the parser,\n- and then let's run the tests on the server."),
+])
+def test_lets_stays_whole_and_shares_verb_bullet(parser, text, shaped):
+    assert score(text, parser=parser)["values"]["line_ideas"] == 2
+    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
 
 
+@pytest.mark.parametrize("text, shaped", [
+    ("Run the test and, if it fails, check the log.",
+     "- Run the test\n  - and, if it fails,\n- check the log."),
+    ("Open the file and, when it loads, save a copy.",
+     "- Open the file\n  - and, when it loads,\n- save a copy."),
+    ("Stop the server and, once it exits, delete the cache.",
+     "- Stop the server\n  - and, once it exits,\n- delete the cache."),
+])
+def test_intervening_condition_counts_once_and_keeps_clause(parser, text, shaped):
+    assert score(text, parser=parser)["values"]["line_ideas"] == 3
+    assert fix(text, parser=parser) == shaped
+    assert score(shaped, parser=parser)["passed"]
+
+
+def test_hyphenated_compounds_score_alphabetic_parts(parser):
+    result = score("Kubernetes-based containerization.", parser=parser)
+    assert result["counted_words"] == 3
+    assert "hard_words" in rules(result)
+    detailed = report(result, detail=True)
+    assert "kubernetes" in detailed and "containerization" in detailed
+    assert score("It is a well-known, up-to-date tool.", parser=parser)["hard_words"] == 0
+
+
+def test_conjunction_after_aside_starts_second_clause(parser):
+    shaped = fix("We can run the test, I think, and see if it works.", parser=parser)
+    assert shaped == "- We can run the test,\n  - I think,\n- and see if it works."
+
+
+def test_conjunction_inside_subject_stays_with_subject(parser):
+    shaped = fix("The items and all of their descendants are still present, and may be reinserted at another point in the tree, "
+                 "but will not be displayed.", parser=parser)
+    assert shaped.startswith("- The items and all of their descendants are still present,\n")
