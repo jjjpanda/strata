@@ -18,7 +18,7 @@ LINK = re.compile(r"!?\[([^\]]*)\]\((?:<[^>\n]*>|[^\s)]*|[^)\n]*[/\\][^)\n]*\.[A
 WIKI = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 DATA = re.compile(r"^\s*[\[{]\s*[\"{\[]")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
-URL = re.compile(r"<?https?://\S+>?")
+URL = re.compile(r"<?https?://[^\s`]+>?")
 CODE = re.compile(r"`[^`\n]+`")
 QUOTED = re.compile(r'"([^"]*\s[^"]*)"|“([^”]*\s[^”]*)”')
 ARROW = re.compile(r"\s*(?:->|→|=>|⇒|<-|←)\s*")

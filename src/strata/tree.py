@@ -11,6 +11,7 @@ PREDICATES = {"attr", "acomp"}
 SUBJECTS = {"nsubj", "nsubjpass"}
 CLAUSE = {"advcl", "ccomp", "csubj", "acl", "parataxis"}
 BARE_VERBS = {"help", "let", "make"}
+BRACKETS = str.maketrans("[]{}", "()()")
 
 
 @dataclass
@@ -278,12 +279,13 @@ class Parser:
         self.nlp.tokenizer.infix_finditer = compile_infix_regex(infixes).finditer
 
     def doc(self, sentence: str) -> Doc:
-        doc = self.nlp.make_doc(" ".join(sentence.split()))
+        doc = self.nlp.make_doc(sentence.translate(BRACKETS))
         for token in doc:
             token.is_sent_start = token.i == 0
         return doc
 
     def parse(self, sentences: list[str]) -> list[Tree]:
-        return [Tree(to_ud([Token(t.text, t.lemma_.lower(), t.pos_, 0 if t.head.i == t.i else t.head.i + 1, t.dep_.lower())
+        texts = [" ".join(sentence.split()) for sentence in sentences]
+        return [Tree(to_ud([Token(text[t.idx:t.idx + len(t)], t.lemma_.lower(), t.pos_, 0 if t.head.i == t.i else t.head.i + 1, t.dep_.lower())
                             for t in doc]))
-                for doc in self.nlp.pipe(map(self.doc, sentences))]
+                for text, doc in zip(texts, self.nlp.pipe(map(self.doc, texts)))]
