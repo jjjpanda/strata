@@ -247,13 +247,13 @@ def join(tokens: list[Token], i: int) -> None:
     cc.head = second or cc.head
 
 
-def merge_bare(tokens: list[Token], i: int) -> None:
-    t = tokens[i - 1]
-    if not 0 < t.head < i or tokens[t.head - 1].lemma not in BARE_VERBS or marked(tokens, i):
-        return
-    helpers = [k for k in tokens if k.head == i and k.rel in ("aux", "cop") and k.upos != "PART"]
-    if not helpers and (t.upos == "ADJ" or (t.upos == "VERB" and t.form.lower() == t.lemma)):
-        t.rel = "xcomp"
+def merge_bare(tokens: list[Token]) -> None:
+    for i, t in enumerate(tokens, 1):
+        if t.rel != "ccomp" or not 0 < t.head < i or tokens[t.head - 1].lemma not in BARE_VERBS or marked(tokens, i):
+            continue
+        helpers = [k for k in tokens if k.head == i and k.rel in ("aux", "cop") and k.upos != "PART"]
+        if not helpers and (t.upos == "ADJ" or (t.upos == "VERB" and t.form.lower() == t.lemma)):
+            t.rel = "xcomp"
 
 
 def to_ud(tokens: list[Token]) -> list[Token]:
@@ -278,9 +278,7 @@ def to_ud(tokens: list[Token]) -> list[Token]:
     for i, t in enumerate(tokens, 1):
         if t.rel == "conj":
             promote(tokens, i)
-    for i, t in enumerate(tokens, 1):
-        if t.rel == "ccomp":
-            merge_bare(tokens, i)
+    merge_bare(tokens)
     return tokens
 
 
