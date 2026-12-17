@@ -1104,3 +1104,71 @@ def test_conjunction_inside_subject_stays_with_subject(parser):
     shaped = fix("The items and all of their descendants are still present, and may be reinserted at another point in the tree, "
                  "but will not be displayed.", parser=parser)
     assert shaped.startswith("- The items and all of their descendants are still present,\n")
+
+
+@pytest.mark.parametrize("text, shaped", [
+    ("Keep the tests if possible and if they help catch bugs.",
+     "- Keep the tests\n  - if possible\n  - and if they help catch bugs."),
+    ("Use the cache if you can and if it makes builds run faster.",
+     "- Use the cache\n  - if you can\n  - and if it makes builds run faster."),
+    ("Use it when you can and when it lets users skip steps.",
+     "- Use it\n  - when you can\n  - and when it lets users skip steps."),
+    ("Run the tests if you can and if they pass deploy the app.",
+     "- Run the tests\n  - if you can\n  - and if they pass\n- deploy the app."),
+])
+def test_bare_complement_stays_in_a_joined_condition(parser, text, shaped):
+    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
+
+
+def test_bare_complement_in_a_joined_condition_is_no_idea(parser):
+    text = "Keep the tests if possible and if they help catch bugs."
+    assert score(text, parser=parser)["values"]["line_ideas"] == 3
+
+
+@pytest.mark.parametrize("text, shaped", [
+    ("It failed, so I tried again, but it still failed.",
+     "- It failed,\n  - so I tried again,\n  - but it still failed."),
+    ("But it failed, so I tried again.",
+     "- But it failed,\n  - so I tried again."),
+    ("It was late, so I left, but she stayed.",
+     "- It was late,\n  - so I left,\n  - but she stayed."),
+    ("The build broke, so we fixed it, and the tests passed.",
+     "- The build broke,\n  - so we fixed it,\n  - and the tests passed."),
+    ("It failed and broke, so I tried again.",
+     "- It failed\n- and broke,\n  - so I tried again."),
+])
+def test_conjunction_moves_to_the_clause_it_starts(parser, text, shaped):
+    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
+
+
+@pytest.mark.parametrize("text, topics", [
+    ("Open `https://x.com` in Chrome.\nOpen `https://y.com` in Firefox.", []),
+    ("Open `curl https://x.com` now.\nOpen `curl https://y.com` later.", []),
+    ("Open `curl https://x.com twice` now.\nOpen `curl https://y.com twice` later.", []),
+    ("Open `curl https://x.com twice` now.\nOpen `curl https://x.com twice` later.", ["`curl https://x.com twice`"]),
+    ("Open `the page at https://x.com with your own browser` now.\nOpen https://y.com later.", []),
+])
+def test_links_in_backticks_keep_labels_aligned(parser, text, topics):
+    assert score(text, parser=parser, coref_data={})["macro"]["peak_topics"] == topics
+
+
+def test_links_in_wrapped_html_are_no_topic(parser):
+    badge = '<a href="https://x.com" target="_blank">\n<img src="https://x.com/a.svg" alt="Test">\n</a>\n'
+    result = score(badge * 2, parser=parser, coref_data={})["macro"]
+    assert "link" not in [topic["label"] for topic in result["topics"]]
+
+
+@pytest.mark.parametrize("mention, topic", [
+    ("the `config`-file", "`config`-file"),
+    ("the non-`config`", "non-`config`"),
+    ("the `config`", "`config`"),
+])
+def test_hyphenated_code_mentions_count_once_with_coref(parser, mention, topic):
+    text = f"We opened {mention}.\nWe closed {mention}."
+    first, second = text.index(mention), text.rindex(mention)
+    places = [(first, first + len(mention)), (second, second + len(mention))]
+    linked = {"clusters_char": [places], "clusters_str": [[mention, mention]]}
+    for coref_data in (None, linked):
+        result = score(text, parser=parser, coref_data=coref_data)["macro"]
+        assert result["peak_live"] == 1
+        assert result["peak_topics"] == [topic]

@@ -43,7 +43,8 @@ MONTH_TOKENS = {
 
 HYPHEN_PAT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+")
 PLACEHOLDER = re.compile(r"(?<![a-zA-Z0-9])(code|link)(?![a-zA-Z0-9])")
-INLINE = re.compile(rf"{CODE.pattern}|{URL.pattern}|{PLACEHOLDER.pattern}")
+URL_MARK, CODE_MARK = "\ue000", "\ue001"
+MARKED = re.compile(rf"(?<![a-zA-Z0-9{URL_MARK}{CODE_MARK}])(code|link|{URL_MARK}|{CODE_MARK})(?![a-zA-Z0-9{URL_MARK}{CODE_MARK}])")
 Placeholders = dict[tuple[int, bool | None, str], deque[str | None]]
 
 
@@ -51,22 +52,34 @@ def norm_hyphen(s: str) -> str:
     return re.sub(r"\s*-\s*", "-", s.lower().strip())
 
 
+def mask(text: str) -> tuple[str, list[str]]:
+    urls, codes = URL.findall(text), []
+
+    def hide(match: re.Match) -> str:
+        shown = CODE.sub(inline_code, match[0].replace(URL_MARK, "link"))
+        if shown != "code":
+            return match[0][1:-1]
+        kept = iter(urls[match.string.count(URL_MARK, 0, match.start()):])
+        codes.append(" ".join(re.sub(URL_MARK, lambda _: next(kept), match[0][1:-1]).split()))
+        return CODE_MARK
+
+    return CODE.sub(hide, URL.sub(URL_MARK, text)), codes
+
+
 def line_placeholders(markdown: str) -> Placeholders:
     labels: Placeholders = defaultdict(deque)
     for num, raw in enumerate(markdown.splitlines(), 1):
-        s = LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw)))
+        s, codes = mask(LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw))))
         q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
-        for m in INLINE.finditer(s):
+        for m in MARKED.finditer(s):
             in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
-            if URL.fullmatch(m[0]):
-                kinds, label = ["link"], "link"
-            elif m[0].startswith("`") and inline_code(m) == "code":
-                kinds, label = ["code"], "`" + " ".join(m[0][1:-1].split()) + "`"
-            else:
-                kinds, label = PLACEHOLDER.findall(m[0]), None
-            for kind in kinds:
-                labels[num, None, kind].append(label)
-                labels[num, in_q, kind].append(label)
+            kind, label = m[0], None
+            if kind == URL_MARK:
+                kind = label = "link"
+            elif kind == CODE_MARK:
+                kind, label = "code", f"`{codes[s.count(CODE_MARK, 0, m.start())]}`"
+            labels[num, None, kind].append(label)
+            labels[num, in_q, kind].append(label)
     return labels
 
 
@@ -91,11 +104,11 @@ def _token_maps(
 ) -> tuple[dict[int, str], set[int]]:
     tok_code_label: dict[int, str] = {}
     tok_is_url: set[int] = set()
-    scope = None if unit.kind == "cell" else unit.alone
+    scope, other = (None, None) if unit.kind == "cell" else (unit.alone, not unit.alone)
     for i, t in enumerate(tree.tokens, 1):
         parts = PLACEHOLDER.split(t.form)
         for k in range(1, len(parts), 2):
-            queue = labels.get((tok_lines[i - 1], scope, parts[k]))
+            queue = labels.get((tok_lines[i - 1], scope, parts[k])) or labels.get((tok_lines[i - 1], other, parts[k]))
             label = queue.popleft() if queue else None
             if label == "link":
                 tok_is_url.add(i)
@@ -294,6 +307,11 @@ def is_generic_head(head: dict, common: set[str] | None = None) -> bool:
     return head["lemma"] in SHELL_NOUNS
 
 
+def code_key(mention: dict, heads: list[dict]) -> str | None:
+    keys = [h["key"] for h in heads if mention["code"] and mention["code"] in h["key"] and h["key"] in mention["norm"]]
+    return max(keys, default=mention["code"], key=len)
+
+
 def match_anchors(m_clauses: list[tuple[int, dict]], clauses: list[dict], common: set[str]) -> list[tuple[str, str]]:
     anchors: list[tuple[str, str]] = []
     for g, m in m_clauses:
@@ -369,13 +387,14 @@ def build_occurrences(
             ud_meta.setdefault(uk, h)
     for idx, mentions in enumerate(clean_clusters(text, coref_data)):
         ck = f"c:{idx}"
-        non_p = [m for m in mentions if m["norm"] not in ALL_PRONS]
-        node_label[ck] = (non_p[0]["code"] or non_p[0]["norm"]) if non_p else mentions[0]["norm"]
         m_clauses = []
         for m in mentions:
             g = char_to_clause(text, m["s"], m["e"], clauses, l_starts, l_lengths)
+            m["code"] = code_key(m, clauses[g]["ud_heads"]) if clauses else m["code"]
             m_clauses.append((g, m))
             node_occ[ck].append(g)
+        non_p = [m for m in mentions if m["norm"] not in ALL_PRONS]
+        node_label[ck] = (non_p[0]["code"] or non_p[0]["norm"]) if non_p else mentions[0]["norm"]
         _link_cluster(ck, match_anchors(m_clauses, clauses, common), uf, node_occ, anchored_ud_keys, anchor_to_cnode)
     return _collect_merged(uf, node_occ, node_label, ud_meta, anchored_ud_keys, common)
 

@@ -10,6 +10,7 @@ RELS = {"dobj": "obj", "dative": "iobj", "nsubjpass": "nsubj", "csubjpass": "csu
 PREDICATES = {"attr", "acomp"}
 SUBJECTS = {"nsubj", "nsubjpass"}
 CLAUSE = {"advcl", "ccomp", "csubj", "acl", "parataxis"}
+BARE_VERBS = {"help", "let", "make"}
 
 
 @dataclass
@@ -140,9 +141,12 @@ def front(tokens: list[Token], i: int) -> None:
     root = next(k for k, t in enumerate(tokens, 1) if t.head == 0)
     head = tokens[i - 1].head
     if i < root and (head == root or (tokens[head - 1].rel, tokens[head - 1].head) == ("parataxis", root)):
-        for k, t in enumerate(tokens, 1):
-            if k == root or (t.rel, t.head) == ("parataxis", root):
-                t.head, t.rel = i, "parataxis"
+        moved = [k for k, t in enumerate(tokens, 1) if k == root or (t.rel, t.head) == ("parataxis", root)]
+        for c, t in enumerate(tokens[i:root - 1], i + 1):
+            if (t.rel, t.head) == ("cc", i) and not join_target(tokens, c, i):
+                t.head = next(k for k in moved if k > c)
+        for k in moved:
+            tokens[k - 1].head, tokens[k - 1].rel = i, "parataxis"
         tokens[i - 1].head, tokens[i - 1].rel = 0, "root"
 
 
@@ -182,7 +186,8 @@ def promote(tokens: list[Token], i: int) -> None:
 
 
 def attach_subord(tokens: list[Token], i: int, head: int, second: int) -> None:
-    if not marked(tokens, head) and marked(tokens, second) and not bare_comp(tokens, second):
+    stays = tokens[second - 1].lemma in BARE_VERBS or not bare_comp(tokens, second)
+    if stays and not marked(tokens, head) and marked(tokens, second):
         prev = max((k for k, t in enumerate(tokens[head:i - 1], head + 1)
                     if t.rel == "advcl" and t.head == head and marked(tokens, k)), default=0)
         if prev:
