@@ -23,7 +23,7 @@ from strata import (
 from strata.cli import main, run
 from strata.markdown import spans
 from strata.shape import fix
-from strata.text import blocks, lines
+from strata.text import blocks, clean, lines
 from strata.web import analyze, build_server
 
 
@@ -92,6 +92,25 @@ def test_shell_blocks_are_breaks_while_prose_stays_prose():
     assert all(line.kind == "break" for line in lines(shell_block))
     prose_block = "```\nA knee-length dress ... worn in climbing poses today so we check it carefully.\n```"
     assert lines(prose_block)[1].kind == "prose"
+
+
+@pytest.mark.parametrize("text, cleaned", [
+    ("Restart `https://x.com` and `beta`.", "Restart code and code."),
+    ("Open `curl https://x.com` (`--port`, `--prefs`).", "Open code (code, code)."),
+    ("See <https://x.com> and https://y.com/a-b now.", "See link and link now."),
+])
+def test_links_in_backticks_keep_the_words_after_them(text, cleaned):
+    assert clean(text) == cleaned
+
+
+@pytest.mark.parametrize("text, topics", [
+    ("Open `https://x.com` in Chrome.\nOpen `https://y.com` in Firefox.", []),
+    ("Open `curl https://x.com` now.\nOpen `curl https://y.com` later.", []),
+    ("Open `https://x.com` in Chrome.\nOpen `https://x.com` in Firefox.", ["`https://x.com`"]),
+    ("Restart `https://x.com` and `beta`.\nCheck `beta` again.", ["`beta`"]),
+])
+def test_links_in_backticks_keep_their_own_topic(parser, text, topics):
+    assert score(text, parser=parser, coref_data={"clusters": []})["macro"]["peak_topics"] == topics
 
 
 def test_wikilinks_and_data_lines():

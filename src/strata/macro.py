@@ -56,18 +56,17 @@ def line_placeholders(
     for num, raw in enumerate(markdown.splitlines(), 1):
         s = LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw)))
         q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
+        codes = [m for m, shown in zip(CODE.finditer(s), CODE.finditer(URL.sub("link", s))) if inline_code(shown) == "code"]
         for m in URL.finditer(s):
-            in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
-            url_counts[(num, None)] += 1
-            url_counts[(num, in_q)] += 1
-        s = URL.sub("link", s)
-        q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
-        for m in CODE.finditer(s):
-            if inline_code(m) == "code":
-                lbl = " ".join(m.group(0)[1:-1].split())
+            if not any(c.start() <= m.start() < c.end() for c in codes):
                 in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
-                code_map[(num, None)].append(lbl)
-                code_map[(num, in_q)].append(lbl)
+                url_counts[(num, None)] += 1
+                url_counts[(num, in_q)] += 1
+        for m in codes:
+            lbl = " ".join(m.group(0)[1:-1].split())
+            in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
+            code_map[(num, None)].append(lbl)
+            code_map[(num, in_q)].append(lbl)
     return code_map, url_counts
 
 
