@@ -1020,11 +1020,70 @@ def test_lets_stays_whole_and_shares_verb_bullet(parser, text, shaped):
      "- Open the file\n  - and, when it loads,\n- save a copy."),
     ("Stop the server and, once it exits, delete the cache.",
      "- Stop the server\n  - and, once it exits,\n- delete the cache."),
+    ("Stop the server and after it exits, delete the cache.",
+     "- Stop the server\n  - and after it exits,\n- delete the cache."),
+    ("Save the file and before it closes, make a copy.",
+     "- Save the file\n  - and before it closes,\n- make a copy."),
+    ("Stop the server and once it exits, delete the cache.",
+     "- Stop the server\n  - and once it exits,\n- delete the cache."),
+    ("Run the tests and after they pass, merge the branch.",
+     "- Run the tests\n  - and after they pass,\n- merge the branch."),
+    ("We stop the server and after it exits, we delete the cache.",
+     "- We stop the server\n  - and after it exits,\n- we delete the cache."),
+    ("Run the tests and, if they pass, merge the branch.",
+     "- Run the tests\n  - and, if they pass,\n- merge the branch."),
+    ("Run the tests and when they pass deploy the app.",
+     "- Run the tests\n  - and when they pass\n- deploy the app."),
+    ("Open the file and when it loads save a copy.",
+     "- Open the file\n  - and when it loads\n- save a copy."),
+    ("Run the build and if it fails check the log.",
+     "- Run the build\n  - and if it fails\n- check the log."),
+    ("Run the tests and if they help fix bugs, keep them.",
+     "- Run the tests\n  - and if they help fix bugs,\n- keep them."),
+    ("Run the tests and if they help fix bugs keep them.",
+     "- Run the tests\n  - and if they help fix bugs\n- keep them."),
 ])
 def test_intervening_condition_counts_once_and_keeps_clause(parser, text, shaped):
     assert score(text, parser=parser)["values"]["line_ideas"] == 3
     assert fix(text, parser=parser) == shaped
     assert score(shaped, parser=parser)["passed"]
+
+
+def test_steps_after_a_condition_stay_at_top_level(parser):
+    text = "Run the tests and, if they pass, deploy the app and notify the team."
+    assert score(text, parser=parser)["values"]["line_ideas"] == 4
+    assert fix(text, parser=parser) == "- Run the tests\n  - and, if they pass,\n- deploy the app\n- and notify the team."
+
+
+def test_joined_conditions_stay_together(parser):
+    text = "Wait if the tests fail and the log is empty."
+    assert fix(text, parser=parser) == "- Wait if the tests fail\n  - and the log is empty."
+
+
+def test_infinitive_stays_in_the_condition(parser):
+    [tree] = parser.parse(["Run the tests and if they start to fail, stop."])
+    assert tree.count() == 3
+    assert [tree.token(i).form for i in tree.clauses] == ["Run", "start", "stop"]
+
+
+@pytest.mark.parametrize("text, topic", [
+    ("Use `alpha`-based tests and restart `beta`.\nRun `beta` again.", "`beta`"),
+    ("Open the `config`-driven build and check `cache`.\nClear `cache` now.", "`cache`"),
+    ("Use non-`alpha` tests and restart `beta`.\nRun `beta` again.", "`beta`"),
+    ("Use code-based tests and restart `beta`.\nRun `beta` again.", "`beta`"),
+    ("Use code tests and restart `beta`.\nRun `beta` again.", "`beta`"),
+    ("Use [x](url)-based tests and restart `beta`.\nRun `beta` again.", "`beta`"),
+    ("Use non-https://x.y tests and open the link.\nCheck the link again.", "link"),
+])
+def test_hyphenated_placeholders_keep_topic_labels(parser, text, topic):
+    result = score(text, parser=parser, coref_data={"clusters": []})
+    assert result["macro"]["peak_live"] == 1
+    assert result["macro"]["peak_topics"] == [topic]
+
+
+def test_hyphenated_link_label_does_not_consume_a_url(parser):
+    text = "Check [link](url)-based reports and open https://x.y now.\nCheck the link again."
+    assert score(text, parser=parser, coref_data={"clusters": []})["macro"]["peak_live"] == 0
 
 
 def test_hyphenated_compounds_score_alphabetic_parts(parser):

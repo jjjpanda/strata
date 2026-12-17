@@ -160,26 +160,29 @@ def marked(tokens: list[Token], i: int) -> bool:
     return any(t.head == i and (t.rel == "mark" or t.upos == "SCONJ") for t in tokens[:i - 1])
 
 
-def bare_comp(tokens: list[Token], i: int, rels: tuple[str, ...]) -> int:
+def bare_comp(tokens: list[Token], i: int) -> int:
+    comp = 0
     for k, t in enumerate(tokens[i:], i + 1):
-        if t.head == i and t.rel in rels and not marked(tokens, k) and (
-            t.rel != "xcomp" or not any(c.head == k and c.upos == "PART" for c in tokens[i:k - 1])
-        ):
+        if t.head != i or t.rel not in ("ccomp", "xcomp") or marked(tokens, k):
+            continue
+        if t.rel == "ccomp":
             return k
-    return 0
+        if t.upos == "VERB" and t.form.lower() == t.lemma and not any(c.head == k and c.upos == "PART" for c in tokens[i:k - 1]):
+            comp = k
+    return comp
 
 
 def promote(tokens: list[Token], i: int) -> None:
     head = tokens[i - 1].head
     if head and not marked(tokens, head) and marked(tokens, i):
-        comp = bare_comp(tokens, i, ("ccomp",))
+        comp = bare_comp(tokens, i)
         if comp:
             tokens[comp - 1].head, tokens[comp - 1].rel = head, "conj"
             tokens[i - 1].head, tokens[i - 1].rel = comp, "advcl"
 
 
 def attach_subord(tokens: list[Token], i: int, head: int, second: int) -> None:
-    if not marked(tokens, head) and marked(tokens, second) and not bare_comp(tokens, second, ("ccomp", "xcomp")):
+    if not marked(tokens, head) and marked(tokens, second) and not bare_comp(tokens, second):
         prev = max((k for k, t in enumerate(tokens[head:i - 1], head + 1)
                     if t.rel == "advcl" and t.head == head and marked(tokens, k)), default=0)
         if prev:
@@ -188,6 +191,26 @@ def attach_subord(tokens: list[Token], i: int, head: int, second: int) -> None:
 
 def join_target(tokens: list[Token], i: int, head: int) -> int:
     return next((k for k, t in enumerate(tokens[i:], i + 1) if t.rel == "conj" and t.head == head), 0)
+
+
+def join_condition(tokens: list[Token], i: int, head: int) -> int:
+    marker = next((t for t in tokens[i:] if t.rel != "punct"), None)
+    if not marker or marker.head <= i or (marker.rel != "mark" and marker.upos != "SCONJ"):
+        return 0
+    clause = marker.head
+    condition = tokens[clause - 1]
+    if condition.head != head or condition.rel not in ("conj", "advcl") or marked(tokens, head):
+        return 0
+    step = join_target(tokens, clause, head) if condition.rel == "conj" else 0
+    step = step or join_target(tokens, clause, clause)
+    if not step or not clausal(tokens, step) or marked(tokens, step):
+        return 0
+    boundary = next((t for t in reversed(tokens[clause:step - 1]) if t.form == "," or t.rel == "cc"), None)
+    if not boundary or boundary.form != ",":
+        return 0
+    tokens[step - 1].head = head
+    condition.head, condition.rel = step, "advcl"
+    return clause
 
 
 def join_advcl(tokens: list[Token], i: int, cc: Token, first: Token) -> int:
@@ -203,6 +226,10 @@ def join_advcl(tokens: list[Token], i: int, cc: Token, first: Token) -> int:
 def join(tokens: list[Token], i: int) -> None:
     cc, first = tokens[i - 1], tokens[tokens[i - 1].head - 1]
     if i < cc.head:
+        return
+    condition = join_condition(tokens, i, cc.head)
+    if condition:
+        cc.head = condition
         return
     second = join_target(tokens, i, cc.head)
     if second:
