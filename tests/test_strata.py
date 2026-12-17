@@ -1198,3 +1198,21 @@ def test_hyphenated_code_mentions_count_once_with_coref(parser, mention, topic):
         result = score(text, parser=parser, coref_data=coref_data)["macro"]
         assert result["peak_live"] == 1
         assert result["peak_topics"] == [topic]
+
+
+@pytest.mark.parametrize("text, count", [
+    ("Let me know.", 1),
+    ("Let me know if it fails.", 2),
+    ("If it fails, let me know.", 2),
+    ("Run the tests and let me know if they fail.", 3),
+    ("Make sure the tests pass.", 2),
+    ("Make sure that the tests pass.", 2),
+    ("Make sure you run the tests before you push.", 3),
+    ("Make it work.", 1),
+    ("Make it clear.", 1),
+    ("Help me fix it.", 1),
+    ("Help me to fix it.", 1),
+    ("I need you to check it.", 2),
+])
+def test_let_make_and_help_keep_their_verb(parser, text, count):
+    assert parser.parse([text])[0].count() == count
