@@ -1,7 +1,7 @@
 import bisect
 import itertools
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from .text import CODE, LINK, QUOTE, QUOTED, URL, WIKI, Unit, inline_code
 from .tree import Tree
@@ -42,32 +42,45 @@ MONTH_TOKENS = {
 }
 
 HYPHEN_PAT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+")
+PLACEHOLDER = re.compile(r"(?<![a-zA-Z0-9])(code|link)(?![a-zA-Z0-9])")
+URL_MARK, CODE_MARK = "\ue000", "\ue001"
+MARKED = re.compile(rf"(?<![a-zA-Z0-9{URL_MARK}{CODE_MARK}])(code|link|{URL_MARK}|{CODE_MARK})(?![a-zA-Z0-9{URL_MARK}{CODE_MARK}])")
+Placeholders = dict[tuple[int, bool | None, str], deque[str | None]]
 
 
 def norm_hyphen(s: str) -> str:
     return re.sub(r"\s*-\s*", "-", s.lower().strip())
 
 
-def line_placeholders(
-    markdown: str,
-) -> tuple[dict[tuple[int, bool | None], list[str]], dict[tuple[int, bool | None], int]]:
-    code_map: dict[tuple[int, bool | None], list[str]] = defaultdict(list)
-    url_counts: dict[tuple[int, bool | None], int] = defaultdict(int)
+def mask(text: str) -> tuple[str, list[str]]:
+    urls, codes = URL.findall(text), []
+
+    def hide(match: re.Match) -> str:
+        shown = CODE.sub(inline_code, match[0].replace(URL_MARK, "link"))
+        if shown != "code":
+            return match[0][1:-1]
+        kept = iter(urls[match.string.count(URL_MARK, 0, match.start()):])
+        codes.append(" ".join(re.sub(URL_MARK, lambda _: next(kept), match[0][1:-1]).split()))
+        return CODE_MARK
+
+    return CODE.sub(hide, URL.sub(URL_MARK, text)), codes
+
+
+def line_placeholders(markdown: str) -> Placeholders:
+    labels: Placeholders = defaultdict(deque)
     for num, raw in enumerate(markdown.splitlines(), 1):
-        s = LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw)))
+        s, codes = mask(LINK.sub(r"\1", WIKI.sub(r"\1", QUOTE.sub("", raw))))
         q_spans = [(m.start(), m.end()) for m in QUOTED.finditer(s)]
-        codes = [m for m, shown in zip(CODE.finditer(s), CODE.finditer(URL.sub("link", s))) if inline_code(shown) == "code"]
-        for m in URL.finditer(s):
-            if not any(c.start() <= m.start() < c.end() for c in codes):
-                in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
-                url_counts[(num, None)] += 1
-                url_counts[(num, in_q)] += 1
-        for m in codes:
-            lbl = " ".join(m.group(0)[1:-1].split())
+        for m in MARKED.finditer(s):
             in_q = any(qs <= m.start() < qe for qs, qe in q_spans)
-            code_map[(num, None)].append(lbl)
-            code_map[(num, in_q)].append(lbl)
-    return code_map, url_counts
+            kind, label = m[0], None
+            if kind == URL_MARK:
+                kind = label = "link"
+            elif kind == CODE_MARK:
+                kind, label = "code", f"`{codes[s.count(CODE_MARK, 0, m.start())]}`"
+            labels[num, None, kind].append(label)
+            labels[num, in_q, kind].append(label)
+    return labels
 
 
 def ordered_clauses(tree: Tree) -> list[list[int]]:
@@ -87,28 +100,21 @@ def _token_maps(
     unit: Unit,
     tree: Tree,
     tok_lines: list[int],
-    code_map: dict[tuple[int, bool | None], list[str]],
-    url_counts: dict[tuple[int, bool | None], int],
-    code_pos: dict[tuple[int, bool | None], int],
-    url_pos: dict[tuple[int, bool | None], int],
+    labels: Placeholders,
 ) -> tuple[dict[int, str], set[int]]:
     tok_code_label: dict[int, str] = {}
     tok_is_url: set[int] = set()
-    scope = None if unit.kind == "cell" else unit.alone
+    scope, other = (None, None) if unit.kind == "cell" else (unit.alone, not unit.alone)
     for i, t in enumerate(tree.tokens, 1):
-        key = (tok_lines[i - 1], scope)
-        low = t.form.lower()
-        if low == "code":
-            codes = code_map.get(key, [])
-            pos = code_pos[key]
-            if pos < len(codes):
-                tok_code_label[i] = f"`{codes[pos]}`"
-                code_pos[key] = pos + 1
-        elif low == "link":
-            pos = url_pos[key]
-            if pos < url_counts.get(key, 0):
+        parts = PLACEHOLDER.split(t.form)
+        for k in range(1, len(parts), 2):
+            queue = labels.get((tok_lines[i - 1], scope, parts[k])) or labels.get((tok_lines[i - 1], other, parts[k]))
+            label = queue.popleft() if queue else None
+            if label == "link":
                 tok_is_url.add(i)
-                url_pos[key] = pos + 1
+            elif label:
+                parts[k] = label
+                tok_code_label[i] = "".join(parts)
     return tok_code_label, tok_is_url
 
 
@@ -129,10 +135,10 @@ def _clause_heads(
                 key = norm_hyphen(lbl)
                 ud_heads.append({
                     "key": key, "lemma": key, "upos": t.upos,
-                    "is_code": True, "form": norm_hyphen(lbl.strip("`")),
+                    "is_code": True, "form": norm_hyphen(lbl.replace("`", "")),
                 })
         elif i in tok_is_url:
-            display_forms.append("link")
+            display_forms.append(t.form)
         else:
             display_forms.append(t.form)
             if t.upos in ("NOUN", "PROPN") and t.rel not in HEAD_SKIP_RELS and any(ch.isalnum() for ch in t.lemma):
@@ -155,13 +161,11 @@ def _unit_token_lines(unit: Unit, tree: Tree) -> list[int]:
 
 
 def extract_clauses(markdown: str, parsed_units: list[Unit], trees: list[Tree]) -> list[dict]:
-    code_map, url_counts = line_placeholders(markdown)
-    code_pos: dict[tuple[int, bool | None], int] = defaultdict(int)
-    url_pos: dict[tuple[int, bool | None], int] = defaultdict(int)
+    labels = line_placeholders(markdown)
     clauses = []
     for unit, tree in zip(parsed_units, trees):
         tok_lines = _unit_token_lines(unit, tree)
-        tok_code_label, tok_is_url = _token_maps(unit, tree, tok_lines, code_map, url_counts, code_pos, url_pos)
+        tok_code_label, tok_is_url = _token_maps(unit, tree, tok_lines, labels)
         for idxs in ordered_clauses(tree):
             raw_txt, ud_heads = _clause_heads(tree, idxs, tok_code_label, tok_is_url)
             c_lines = {tok_lines[i - 1] for i in idxs}
@@ -303,6 +307,11 @@ def is_generic_head(head: dict, common: set[str] | None = None) -> bool:
     return head["lemma"] in SHELL_NOUNS
 
 
+def code_key(mention: dict, heads: list[dict]) -> str | None:
+    keys = [h["key"] for h in heads if mention["code"] and mention["code"] in h["key"] and h["key"] in mention["norm"]]
+    return max(keys, default=mention["code"], key=len)
+
+
 def match_anchors(m_clauses: list[tuple[int, dict]], clauses: list[dict], common: set[str]) -> list[tuple[str, str]]:
     anchors: list[tuple[str, str]] = []
     for g, m in m_clauses:
@@ -378,13 +387,14 @@ def build_occurrences(
             ud_meta.setdefault(uk, h)
     for idx, mentions in enumerate(clean_clusters(text, coref_data)):
         ck = f"c:{idx}"
-        non_p = [m for m in mentions if m["norm"] not in ALL_PRONS]
-        node_label[ck] = (non_p[0]["code"] or non_p[0]["norm"]) if non_p else mentions[0]["norm"]
         m_clauses = []
         for m in mentions:
             g = char_to_clause(text, m["s"], m["e"], clauses, l_starts, l_lengths)
+            m["code"] = code_key(m, clauses[g]["ud_heads"]) if clauses else m["code"]
             m_clauses.append((g, m))
             node_occ[ck].append(g)
+        non_p = [m for m in mentions if m["norm"] not in ALL_PRONS]
+        node_label[ck] = (non_p[0]["code"] or non_p[0]["norm"]) if non_p else mentions[0]["norm"]
         _link_cluster(ck, match_anchors(m_clauses, clauses, common), uf, node_occ, anchored_ud_keys, anchor_to_cnode)
     return _collect_merged(uf, node_occ, node_label, ud_meta, anchored_ud_keys, common)
 

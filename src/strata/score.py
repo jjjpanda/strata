@@ -19,9 +19,16 @@ def syllables(word: str) -> int:
     return max(n, 1)
 
 
-def hard(token: Token) -> bool:
-    w = token.form.lower()
-    return w.isalpha() and syllables(w) >= HARD_SYLLABLES and w not in COMMON and token.lemma not in COMMON
+def parts(token: Token) -> list[tuple[str, str]]:
+    forms = token.form.lower().split("-")
+    lemmas = token.lemma.lower().split("-")
+    if len(lemmas) != len(forms):
+        lemmas = forms
+    return [(w, lm) for w, lm in zip(forms, lemmas, strict=True) if w.isalpha()]
+
+
+def hard(word: str, lemma: str) -> bool:
+    return syllables(word) >= HARD_SYLLABLES and word not in COMMON and lemma not in COMMON
 
 
 class Flags:
@@ -38,13 +45,13 @@ class Flags:
 
 
 def whole(flag: Flags, every: list[str], trees: list) -> tuple[float, int]:
-    tokens = [t for tree in trees for t in tree.tokens if t.form.isalpha()]
-    difficult = Counter(t.form.lower() for t in tokens if hard(t))
-    share = sum(difficult.values()) / max(len(tokens), HARD_MIN_WORDS)
+    items = [item for tree in trees for t in tree.tokens for item in parts(t)]
+    difficult = Counter(w for w, lm in items if hard(w, lm))
+    share = sum(difficult.values()) / max(len(items), HARD_MIN_WORDS)
     flag("reply_words", None, len(every), "Cut the reply to what the user needs.")
     flag("hard_words", None, share,
          f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(HARD_EXAMPLES))}.")
-    return share, len(tokens)
+    return share, len(items)
 
 
 def clause_groups(unit: Unit, tree: Tree) -> tuple[list[list[int]], list[list]]:

@@ -36,7 +36,7 @@ FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}
 line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cache was'. Use a new line, a bullet or an arrow.
 └ The build failed  (main)
   └ because the cache was cleared  (advcl)
-  └ so we need to rerun it  (conj)
+  └ so we need to rerun it  (parataxis)
 ```
 
 Default limits:
@@ -82,6 +82,5 @@ Pass `--no-coref` to score from grammar trees alone.
 ## License
 
 MIT, except:
-- `src/strata/models/`: [UDPipe UD 2.5 English EWT model](http://hdl.handle.net/11234/1-3131) by ÚFAL, CC BY-NC-SA 4.0
 - `f-coref` release file: [biu-nlp/f-coref](https://huggingface.co/biu-nlp/f-coref), MIT
 - `src/strata/common.txt`: built from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) and the [TFF Stack Overflow word counts](https://www.tensorflow.org/federated/api_docs/python/tff/simulation/datasets/stackoverflow/load_word_counts), CC BY-SA
