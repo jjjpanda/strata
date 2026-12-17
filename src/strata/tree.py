@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import spacy
 from spacy.tokens import Doc
+from spacy.util import compile_infix_regex
 
 MODEL = "en_core_web_sm"
 RELS = {"dobj": "obj", "dative": "iobj", "nsubjpass": "nsubj", "csubjpass": "csubj", "auxpass": "aux", "relcl": "acl"}
@@ -43,7 +44,7 @@ class Tree:
         return t.rel == "conj" and (t.upos in ("VERB", "AUX") or any(self.token(k).rel in ("nsubj", "cop") for k in self.kids[i]))
 
     def marked(self, i: int) -> bool:
-        return any(k < i and (self.token(k).rel == "mark" or self.token(k).upos == "SCONJ") for k in self.kids[i])
+        return marked(self.tokens, i)
 
     def clause_of(self, i: int) -> int:
         while i and not self.is_clause(i):
@@ -147,14 +148,46 @@ def sequence(tokens: list[Token], i: int) -> None:
             t.head = i
 
 
+def marked(tokens: list[Token], i: int) -> bool:
+    return any(t.head == i and (t.rel == "mark" or t.upos == "SCONJ") for t in tokens[:i - 1])
+
+
+def bare_comp(tokens: list[Token], i: int, rels: tuple[str, ...]) -> int:
+    for k, t in enumerate(tokens[i:], i + 1):
+        if t.head == i and t.rel in rels and not marked(tokens, k) and (
+            t.rel != "xcomp" or not any(c.head == k and c.upos == "PART" for c in tokens[i:k - 1])
+        ):
+            return k
+    return 0
+
+
+def promote(tokens: list[Token], i: int) -> None:
+    head = tokens[i - 1].head
+    if head and not marked(tokens, head) and marked(tokens, i):
+        comp = bare_comp(tokens, i, ("ccomp",))
+        if comp:
+            tokens[comp - 1].head, tokens[comp - 1].rel = head, "conj"
+            tokens[i - 1].head, tokens[i - 1].rel = comp, "advcl"
+
+
+def attach_subord(tokens: list[Token], i: int, head: int, second: int) -> None:
+    if not marked(tokens, head) and marked(tokens, second) and not bare_comp(tokens, second, ("ccomp", "xcomp")):
+        prev = max((k for k, t in enumerate(tokens[head:i - 1], head + 1)
+                    if t.rel == "advcl" and t.head == head and marked(tokens, k)), default=0)
+        if prev:
+            tokens[second - 1].head = prev
+
+
 def join(tokens: list[Token], i: int) -> None:
     cc, first = tokens[i - 1], tokens[tokens[i - 1].head - 1]
     if i < cc.head:
         return
     later = list(enumerate(tokens[i:], i + 1))
     second = next((k for k, t in later if t.rel == "conj" and t.head == cc.head), 0)
-    if not second and first.rel == "advcl":
-        second = next((k for k, t in later if t.rel == "advcl" and t.head == first.head), 0)
+    if second:
+        attach_subord(tokens, i, cc.head, second)
+    elif first.rel == "advcl":
+        second = next((k for k, t in later if t.rel == "advcl" and t.head in (first.head, cc.head)), 0)
         if second:
             tokens[second - 1].head, tokens[second - 1].rel = cc.head, "conj"
     cc.head = second or cc.head
@@ -172,18 +205,23 @@ def to_ud(tokens: list[Token]) -> list[Token]:
         if tokens[i - 1].rel == "ccomp":
             front(tokens, i)
     for i, t in enumerate(tokens, 1):
-        if t.rel == "dep":
+        if t.rel in ("dep", "conj"):
             sequence(tokens, i)
     for i, t in enumerate(tokens, 1):
         if t.rel == "cc":
             join(tokens, i)
         t.rel = RELS.get(t.rel, t.rel)
+    for i, t in enumerate(tokens, 1):
+        if t.rel == "conj":
+            promote(tokens, i)
     return tokens
 
 
 class Parser:
     def __init__(self, model: str = MODEL):
         self.nlp = spacy.load(model, exclude=["ner", "senter"])
+        infixes = [rule.replace("(?:-|", "(?:") for rule in self.nlp.Defaults.infixes]
+        self.nlp.tokenizer.infix_finditer = compile_infix_regex(infixes).finditer
 
     def doc(self, sentence: str) -> Doc:
         doc = self.nlp.make_doc(" ".join(sentence.split()))

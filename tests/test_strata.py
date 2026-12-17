@@ -331,6 +331,16 @@ def test_prepositional_phrases_are_not_clauses(parser, text):
      "- Run the test\n  - before checking the log\n  - and before the server starts up."),
     ("Use the cache, then check the log and report any errors.",
      "- Use the cache,\n- then check the log\n- and report any errors."),
+    ("Check the logs and re-run the test.",
+     "Check the logs and re-run the test."),
+    ("Run the test, and if it fails we can try again.",
+     "- Run the test,\n  - and if it fails\n- we can try again."),
+    ("Run it before the server starts and before the client connects.",
+     "- Run it\n  - before the server starts\n  - and before the client connects."),
+    ("The system failed because the server stopped and because the cache was cleared.",
+     "- The system failed\n  - because the server stopped\n  - and because the cache was cleared."),
+    ("I ran the test, then checked the log, then fixed the bug.",
+     "- I ran the test,\n- then checked the log,\n- then fixed the bug."),
 ])
 def test_fix_splits_joined_gerunds_and_spliced_clauses(parser, text, shaped):
     assert fix(text, parser=parser) == shaped
@@ -341,9 +351,20 @@ def test_fix_splits_joined_gerunds_and_spliced_clauses(parser, text, shaped):
     ("Run the test because the cache was stale and because the disk was full.", 3),
     ("Run the test and if it fails check the log.", 3),
     ("Stop the server, then delete the cache, then restart it.", 3),
+    ("Check the logs and re-run the test.", 2),
+    ("Run the test, and if it fails we can try again.", 3),
+    ("Run it before the server starts and before the client connects.", 3),
+    ("The system failed because the server stopped and because the cache was cleared.", 3),
+    ("I ran the test, then checked the log, then fixed the bug.", 3),
+    ("Run the test before checking the log, and if it fails check the log.", 4),
+    ("Run it before trying to build and before starting to test.", 3),
 ])
 def test_joined_and_sequential_clauses_count_once(parser, text, ideas):
     assert score(text, parser=parser)["values"]["line_ideas"] == ideas
+
+
+def test_fix_keeps_hyphenated_verb_intact(parser):
+    assert fix("Check the logs and re-run the test.", {"line_ideas": 1}, parser=parser) == "- Check the logs\n- and re-run the test."
 
 
 def test_leading_conjunction_stays_on_its_clause(parser):
