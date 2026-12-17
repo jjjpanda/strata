@@ -310,6 +310,13 @@ def test_fix_nests_clauses_and_passes(parser):
     assert score(shaped, parser=parser)["passed"]
 
 
+@pytest.mark.parametrize("aside", ["(it was down)", "[it was down]", "{it was down}", "((it was down))", "( it was down )"])
+def test_fix_keeps_opening_brackets_with_the_clause(parser, aside):
+    text = f"Restart the server {aside} and check the logs."
+    shaped = fix(text, {"line_ideas": 1}, parser)
+    assert shaped.splitlines() == ["- Restart the server", f"  - {aside}", "- and check the logs."]
+
+
 def test_fix_keeps_code_links_and_items(parser):
     shaped = fix("- I think `make` broke, so we wait until [the build](http://x.y) is green.\n- ok", parser=parser)
     assert shaped.splitlines()[0] == "- I think `make` broke,"

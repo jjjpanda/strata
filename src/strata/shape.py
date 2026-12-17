@@ -71,10 +71,13 @@ def pieces(tree: Tree, sentence: str) -> list[tuple[int, str]]:
 
 def uncut(sentence: str, at: int) -> int:
     before, after = sentence[:at], sentence[at:]
-    if not before or not after or before[-1].isspace() or after[0].isspace():
-        return at
-    head = before.split()[-1]
-    return at - len(head) if SLOT.search(head + after.split(maxsplit=1)[0]) else at
+    if before and after and not before[-1].isspace() and not after[0].isspace():
+        head = before.split()[-1]
+        if SLOT.search(head + after.split(maxsplit=1)[0]):
+            at -= len(head)
+    while (prefix := sentence[:at].rstrip()).endswith(("(", "[", "{")):
+        at = len(prefix) - 1
+    return at
 
 
 def merged(out: list[list]) -> list[tuple[int, str]]:
