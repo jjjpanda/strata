@@ -22,6 +22,8 @@ from .tree import Parser, Tree
 SLOT = re.compile(r"Ph(\d+)q")
 KEEP = re.compile("|".join(p.pattern for p in (CODE, LINK, WIKI, URL, SLOT)))
 EMPHASIS = {"bold", "italic", "bold_italic", "strike"}
+MARKS = re.compile(r"[*_~]+")
+OPENING = re.compile(r"(?:(?<![^\s(\[{])[*_~]+|[(\[{]\s*)+$")
 TIGHT = {"acl", "ccomp", "csubj", "xcomp"}
 
 
@@ -58,7 +60,7 @@ def depth(tree: Tree, key) -> int:
 def pieces(tree: Tree, sentence: str) -> list[tuple[int, str]]:
     starts, last = [], None
     for i, at in enumerate(tree.offsets(sentence), 1):
-        if tree.token(i).rel == "punct":
+        if tree.token(i).rel == "punct" or MARKS.fullmatch(tree.token(i).form):
             continue
         if group(tree, i) != last:
             last = group(tree, i)
@@ -75,9 +77,8 @@ def uncut(sentence: str, at: int) -> int:
         head = before.split()[-1]
         if SLOT.search(head + after.split(maxsplit=1)[0]):
             at -= len(head)
-    while (prefix := sentence[:at].rstrip()).endswith(("(", "[", "{")):
-        at = len(prefix) - 1
-    return at
+    opening = OPENING.search(sentence[:at])
+    return opening.start() if opening else at
 
 
 def merged(out: list[list]) -> list[tuple[int, str]]:
@@ -106,14 +107,14 @@ def shaped_rows(tree: Tree, part: tuple[str, str, str], split: bool) -> list[tup
     return [*rows[:-1], (rows[-1][0], rows[-1][1] + tail)]
 
 
-def emphasized(text: str) -> str:
-    return "".join(part for part, tag in spans(text.strip()) if tag in EMPHASIS)
+def emphasized(text: str) -> list[tuple[str, str]]:
+    return [(char, tag) for part, tag in spans(text.strip()) if tag in EMPHASIS for char in part]
 
 
 def intact(raw: str, texts: list[str]) -> bool:
     if any(text.count("`") % 2 for text in texts):
         return False
-    return emphasized(ITEM.sub("", raw)) == "".join(emphasized(text) for text in texts)
+    return emphasized(ITEM.sub("", raw)) == [pair for text in texts for pair in emphasized(text)]
 
 
 def reflow(raw: str, trees: list[Tree], sentences: list[tuple[str, str, str]], split: bool, kept: list[str]) -> list[str] | None:

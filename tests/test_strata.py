@@ -437,6 +437,17 @@ def test_fix_never_splits_emphasis(parser, mark):
     assert shaped != inside and f"{mark}the cache{mark}" in shaped
 
 
+@pytest.mark.parametrize("mark", ["*", "_", "**", "__", "***", "~~"])
+@pytest.mark.parametrize("text, bullet", [
+    ("Plain text comes first, and {0}bold text comes later{0}, so the split lands between them when it runs.", "and {0}bold text comes later{0},"),
+    ("The parser reads the line and it drops a mark, {0}so it fails{0} when the line starts bold.", "{0}so it fails{0}"),
+    ("{0}The fix works on long lines{0}, but it drops a mark when the line starts bold.", "{0}The fix works on long lines{0},"),
+])
+def test_fix_keeps_every_mark_with_its_words(parser, mark, text, bullet):
+    shaped = fix(text.format(mark), parser=parser)
+    assert bullet.format(mark) in [row.strip().removeprefix("- ") for row in shaped.splitlines()]
+
+
 def test_fix_command_writes(tmp_path):
     reply = tmp_path / "reply.md"
     reply.write_text("Run the test, and if it fails, check the log.\n", encoding="utf-8")
