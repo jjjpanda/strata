@@ -36,7 +36,7 @@ FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}
 line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cache was'. Use a new line, a bullet or an arrow.
 └ The build failed  (main)
   └ because the cache was cleared  (advcl)
-  └ so we need to rerun it  (conj)
+  └ so we need to rerun it  (parataxis)
 ```
 
 Default limits:
