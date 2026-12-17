@@ -1,92 +1,186 @@
-import re
+import ctypes
+import ctypes.wintypes
+import sys
 
 from .constants import TIMEOUT_MS
+from .markdown import spans
 
-BG, FG, PANEL, ACCENT, MUTED = "#1e1e1e", "#d4d4d4", "#2a2a2a", "#4fc1ff", "#8a8a8a"
-INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`)")
-
-
-def spans(markdown: str) -> list[tuple[str, str]]:
-    out, fenced = [], False
-    for line in markdown.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            out.append((line + "\n", "code"))
-            continue
-        if heading := re.match(r"#{1,6}\s+(.*)", line):
-            out.append((heading[1] + "\n", "heading"))
-            continue
-        if bullet := re.match(r"(\s*)[-*+]\s+(.*)", line):
-            out.append((bullet[1] + "• ", "bullet"))
-            line = bullet[2]
-        for part in INLINE.split(line):
-            if part.startswith("**") and part.endswith("**") and len(part) > 4:
-                out.append((part[2:-2], "bold"))
-            elif part.startswith("`") and part.endswith("`") and len(part) > 2:
-                out.append((part[1:-1], "code"))
-            elif part:
-                out.append((part, ""))
-        out.append(("\n", ""))
-    return out
+BG, PANEL, BORDER, FG, ACCENT, MUTED = "#18181b", "#27272a", "#3f3f46", "#f4f4f5", "#38bdf8", "#a1a1aa"
+BUTTONS = (
+    ("Skip", None, PANEL, MUTED, BORDER, FG),
+    ("Bad", False, "#451a1a", "#fca5a5", "#7f1d1d", "#ffffff"),
+    ("Good", True, "#143a24", "#86efac", "#166534", "#ffffff"),
+)
 
 
-def ask(markdown: str, prompt: str) -> bool | None:
+def work_area(root) -> tuple[int, int, int, int]:
+    if sys.platform == "win32":
+        rect = ctypes.wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+            return rect.left, rect.top, rect.right, rect.bottom
+    return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 48
+
+
+def dark_titlebar(hwnd: int) -> None:
+    try:
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+    except Exception:
+        pass
+
+
+def show_no_activate(root, x: int, y: int, width: int, height: int, prev_fg: int = 0) -> None:
+    root.geometry(f"{width}x{height}+{x}+{y}")
+    root.update_idletasks()
+    if sys.platform == "win32":
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
+        dark_titlebar(hwnd)
+        root.attributes("-topmost", True)
+        root.deiconify()
+        root.update()
+        if prev_fg and prev_fg != hwnd:
+            user32.SetForegroundWindow(prev_fg)
+        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0010 | 0x0001 | 0x0002)
+        return
+    root.attributes("-topmost", True)
+    root.deiconify()
+
+
+def build_body(parent, root, markdown: str, prompt: str):
     import tkinter as tk
     from tkinter import font
 
-    root = tk.Tk()
-    choice: list[bool | None] = [None]
-    size = max(12, root.winfo_screenheight() // 72)
+    size = min(max(11, root.winfo_screenheight() // 84), 13)
     family = font.nametofont("TkDefaultFont").actual("family")
     mono = font.nametofont("TkFixedFont").actual("family")
-    fonts = {"body": font.Font(family=family, size=size), "bold": font.Font(family=family, size=size, weight="bold"),
-             "heading": font.Font(family=family, size=size, weight="bold"), "code": font.Font(family=mono, size=size)}
-    root.title("strata: reply check (Ctrl +/- or Ctrl+wheel to zoom)")
-    root.configure(bg=BG)
-    root.attributes("-topmost", True)
-    width, height = root.winfo_screenwidth() * 50 // 100, root.winfo_screenheight() * 60 // 100
-    root.geometry(f"{width}x{height}")
-    root.minsize(360, 240)
+    fonts = {
+        "body": font.Font(family=family, size=size),
+        "bold": font.Font(family=family, size=size, weight="bold"),
+        "italic": font.Font(family=family, size=size, slant="italic"),
+        "bold_italic": font.Font(family=family, size=size, weight="bold", slant="italic"),
+        "heading": font.Font(family=family, size=size + 3, weight="bold"),
+        "code": font.Font(family=mono, size=size),
+    }
 
-    def zoom(step):
-        base = min(max(fonts["body"].cget("size") + step, 8), 48)
+    def zoom(step: int) -> None:
+        base = min(max(fonts["body"].cget("size") + step, 9), 48)
         for name, item in fonts.items():
-            item.configure(size=base + 4 if name == "heading" else base)
+            item.configure(size=base + 3 if name == "heading" else base)
 
     for key, step in (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-minus>", -1)):
         root.bind(key, lambda _, s=step: zoom(s))
     root.bind("<Control-MouseWheel>", lambda e: zoom(1 if e.delta > 0 else -1))
     root.bind("<Control-Button-4>", lambda _: zoom(1))
     root.bind("<Control-Button-5>", lambda _: zoom(-1))
-    zoom(0)
 
-    text = tk.Text(root, wrap="word", bg=BG, fg=FG, insertbackground=FG, relief="flat", padx=20, pady=14,
-                   font=fonts["body"], highlightthickness=0, height=1)
-    text.tag_configure("heading", font=fonts["heading"], foreground="#ffffff", spacing1=6, spacing3=4)
+    body = tk.Frame(parent, bg=BG)
+    body.pack(fill="both", expand=True)
+    scroll = tk.Scrollbar(body, bg=PANEL, troughcolor=BG, relief="flat", width=12)
+    scroll.pack(side="right", fill="y")
+    text = tk.Text(
+        body,
+        wrap="word",
+        bg=BG,
+        fg=FG,
+        insertbackground=FG,
+        relief="flat",
+        padx=18,
+        pady=12,
+        spacing1=2,
+        spacing2=3,
+        spacing3=4,
+        font=fonts["body"],
+        highlightthickness=0,
+        height=1,
+        yscrollcommand=scroll.set,
+    )
+    scroll.configure(command=text.yview)
+    text.tag_configure("heading", font=fonts["heading"], foreground="#ffffff", spacing1=8, spacing3=4)
     text.tag_configure("bold", font=fonts["bold"], foreground="#ffffff")
+    text.tag_configure("italic", font=fonts["italic"])
+    text.tag_configure("bold_italic", font=fonts["bold_italic"], foreground="#ffffff")
+    text.tag_configure("strike", overstrike=True, foreground=MUTED)
     text.tag_configure("code", font=fonts["code"], background=PANEL, foreground="#ce9178")
     text.tag_configure("bullet", foreground=ACCENT)
+    text.tag_configure("quote_bar", foreground=ACCENT)
+    text.tag_configure("quote", foreground=MUTED)
+    text.tag_configure("link", foreground=ACCENT, underline=True)
     for chunk, tag in spans(markdown):
         text.insert("end", chunk, tag or ())
     text.config(state="disabled")
+    text.pack(side="left", fill="both", expand=True)
 
-    label = tk.Label(root, text=prompt, bg=BG, fg=MUTED, font=fonts["body"], justify="center")
-    root.bind("<Configure>", lambda _: label.config(wraplength=max(200, root.winfo_width() - 32)))
+    label = tk.Label(parent, text=prompt, bg=BG, fg=MUTED, font=fonts["body"], justify="left", anchor="w", padx=18)
+    return text, label, fonts
 
-    def answer(value):
+
+def ask(markdown: str, prompt: str) -> bool | None:
+    import tkinter as tk
+
+    prev_fg = ctypes.windll.user32.GetForegroundWindow() if sys.platform == "win32" else 0
+    root = tk.Tk()
+    root.withdraw()
+    root.title("strata: reply check (Ctrl +/- to zoom)")
+    root.configure(bg=BG)
+    root.resizable(True, True)
+    root.minsize(420, 280)
+
+    choice: list[bool | None] = [None]
+    timer: list[str | None] = [None]
+    interacted = [False]
+    timeout = TIMEOUT_MS
+
+    def answer(value: bool | None) -> None:
         choice[0] = value
         root.destroy()
 
+    def schedule() -> None:
+        if interacted[0]:
+            return
+        if timer[0]:
+            root.after_cancel(timer[0])
+        timer[0] = root.after(timeout, lambda: answer(None))
+
+    def pause(permanent: bool = False) -> None:
+        if permanent:
+            interacted[0] = True
+        if timer[0]:
+            root.after_cancel(timer[0])
+            timer[0] = None
+
+    _, label, fonts = build_body(root, root, markdown, prompt)
+
     bar = tk.Frame(root, bg=BG)
-    bar.pack(side="bottom", fill="x", padx=12, pady=(4, 14))
-    for name, value in (("Good", True), ("Bad", False), ("Skip", None)):
-        tk.Button(bar, text=name, command=lambda v=value: answer(v), bg=PANEL, fg=FG, activebackground="#3a3a3a",
-                  activeforeground="#ffffff", relief="flat", padx=20, pady=6,
-                  font=fonts["body"]).pack(side="left", expand=True, fill="x", padx=6)
-    label.pack(side="bottom", fill="x", pady=(8, 4))
-    text.pack(fill="both", expand=True)
-    root.after(TIMEOUT_MS, lambda: answer(None))
+    bar.pack(side="bottom", fill="x", padx=14, pady=(4, 12))
+    for name, value, bg, fg, active_bg, active_fg in BUTTONS:
+        tk.Button(
+            bar,
+            text=name,
+            command=lambda v=value: answer(v),
+            bg=bg,
+            fg=fg,
+            activebackground=active_bg,
+            activeforeground=active_fg,
+            relief="flat",
+            padx=16,
+            pady=6,
+            font=fonts["body"],
+        ).pack(side="left", expand=True, fill="x", padx=6)
+    label.pack(side="bottom", fill="x", pady=(6, 4))
+
+    left, top, right, bottom = work_area(root)
+    work_w, work_h = right - left, bottom - top
+    width = min(720, max(540, work_w * 40 // 100))
+    height = min(560, max(380, work_h * 48 // 100))
+    root.protocol("WM_DELETE_WINDOW", lambda: answer(None))
+    root.bind("<Configure>", lambda _: label.config(wraplength=max(240, root.winfo_width() - 36)))
+    root.bind("<Escape>", lambda _: answer(None))
+    root.bind("<Enter>", lambda _: pause(False))
+    root.bind("<Leave>", lambda _: schedule())
+    root.bind("<ButtonPress>", lambda _: pause(True))
+    root.bind("<Key>", lambda _: pause(True))
+
+    show_no_activate(root, right - width - 20, bottom - height - 20, width, height, prev_fg)
+    schedule()
     root.mainloop()
     return choice[0]

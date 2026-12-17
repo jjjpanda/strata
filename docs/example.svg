@@ -41,7 +41,7 @@
 
 <text class="displacy-token" fill="currentColor" text-anchor="middle" y="422.0">
     <tspan class="displacy-word" fill="currentColor" x="1250">so</tspan>
-    <tspan class="displacy-tag" dy="2em" fill="currentColor" x="1250">ADV</tspan>
+    <tspan class="displacy-tag" dy="2em" fill="currentColor" x="1250">SCONJ</tspan>
 </text>
 
 <text class="displacy-token" fill="currentColor" text-anchor="middle" y="422.0">
@@ -144,7 +144,7 @@
 <g class="displacy-arrow">
     <path class="displacy-arc" id="arrow-7ef1be24c60f49639064f5a9bc8672f6-0-9" stroke-width="2px" d="M370,377.0 C370,2.0 1550.0,2.0 1550.0,377.0" fill="none" stroke="currentColor"/>
     <text dy="1.25em" style="font-size: 0.8em; letter-spacing: 1px">
-        <textPath xlink:href="#arrow-7ef1be24c60f49639064f5a9bc8672f6-0-9" class="displacy-label" startOffset="50%" side="left" fill="currentColor" text-anchor="middle">conj</textPath>
+        <textPath xlink:href="#arrow-7ef1be24c60f49639064f5a9bc8672f6-0-9" class="displacy-label" startOffset="50%" side="left" fill="currentColor" text-anchor="middle">parataxis</textPath>
     </text>
     <path class="displacy-arrowhead" d="M1550.0,379.0 L1558.0,367.0 1542.0,367.0" fill="currentColor"/>
 </g>
@@ -152,7 +152,7 @@
 <g class="displacy-arrow">
     <path class="displacy-arc" id="arrow-7ef1be24c60f49639064f5a9bc8672f6-0-10" stroke-width="2px" d="M1720,377.0 C1720,302.0 1830.0,302.0 1830.0,377.0" fill="none" stroke="currentColor"/>
     <text dy="1.25em" style="font-size: 0.8em; letter-spacing: 1px">
-        <textPath xlink:href="#arrow-7ef1be24c60f49639064f5a9bc8672f6-0-10" class="displacy-label" startOffset="50%" side="left" fill="currentColor" text-anchor="middle">mark</textPath>
+        <textPath xlink:href="#arrow-7ef1be24c60f49639064f5a9bc8672f6-0-10" class="displacy-label" startOffset="50%" side="left" fill="currentColor" text-anchor="middle">aux</textPath>
     </text>
     <path class="displacy-arrowhead" d="M1720,379.0 L1712,367.0 1728,367.0" fill="currentColor"/>
 </g>

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>strata</title>
+<style>
+  :root { color-scheme: dark; --ink: #f4f4f5; --soft: #a1a1aa; --line: #3f3f46; --bg: #18181b;
+          --panel: #27272a; --card: #202024; --bad: #f87171; --good: #4ade80; --tag: #38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; }
+  header b { font-size: 18px; }
+  header span { color: var(--soft); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 0; height: calc(100vh - 56px); }
+  section { overflow: auto; padding: 16px 24px; }
+  section + section { border-left: 1px solid var(--line); }
+  textarea { width: 100%; height: 100%; border: 0; resize: none; background: transparent;
+             font: 15px/1.6 ui-monospace, monospace; color: var(--ink); outline: none; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 22px 0 8px; }
+  h2:first-child { margin-top: 0; }
+  h3 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); margin: 12px 0 6px; font-weight: 600; }
+  .muted { color: var(--soft); font-size: 13px; margin: 4px 0 8px; }
+  .empty { color: var(--soft); font-size: 14px; margin: 8px 0; }
+  .summary { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 14px; }
+  .verdict { font-weight: 600; font-size: 12px; letter-spacing: .05em; padding: 2px 10px; border-radius: 999px; border: 1px solid; }
+  .pass { color: var(--good); border-color: var(--good); background: rgba(74, 222, 128, .1); }
+  .fail { color: var(--bad); border-color: var(--bad); background: rgba(248, 113, 113, .1); }
+  .summary .meta { color: var(--soft); }
+  .summary .meta b { color: var(--ink); font-weight: 600; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .metric { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .metric-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+  .metric-name { color: var(--soft); }
+  .metric-val { font-family: ui-monospace, monospace; white-space: nowrap; }
+  .metric-track { height: 4px; background: var(--panel); border-radius: 2px; overflow: hidden; }
+  .metric-fill { height: 100%; background: var(--good); }
+  .metric.bad .metric-fill { background: var(--bad); }
+  .metric.bad .metric-val { color: var(--bad); }
+  ul.problems { padding-left: 18px; margin: 6px 0 0; font-size: 13px; }
+  ul.problems li { margin: 5px 0; }
+  ul.problems code { color: var(--soft); font-size: 12px; }
+  pre.shape { white-space: pre-wrap; background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+              padding: 10px 12px; font: 13px/1.6 ui-monospace, monospace; margin: 0; }
+  figure { margin: 0 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-x: auto; }
+  figcaption { color: var(--soft); font-size: 13px; margin-bottom: 4px; }
+  svg text { font: 13px system-ui, sans-serif; fill: var(--ink); }
+  svg line, svg polyline { stroke: var(--ink); stroke-width: 1.3; fill: none; }
+  svg .link { stroke: var(--soft); stroke-dasharray: 4 3; }
+  svg .tag { fill: var(--tag); font-style: italic; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; text-transform: none; letter-spacing: 0;
+           border: 1px solid var(--line); background: var(--card); color: var(--soft); margin-left: 6px; font-weight: 500; }
+  .badge.hybrid { color: var(--good); border-color: var(--good); }
+  .macro-meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--soft); font-size: 13px; margin: 4px 0 10px; }
+  .macro-meta b { color: var(--ink); font-weight: 600; }
+  .chart-box { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; }
+  .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--soft); margin-bottom: 6px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .legend-item { display: inline-flex; align-items: center; gap: 4px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .swatch.ok { background: var(--tag); opacity: .85; }
+  .swatch.over { background: var(--bad); opacity: .85; }
+  .swatch.lim { width: 14px; height: 0; border-top: 2px dashed var(--bad); border-radius: 0; }
+  .chart-body { display: flex; gap: 6px; align-items: stretch; }
+  .chart-yaxis { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px;
+                 font-family: ui-monospace, monospace; color: var(--soft); text-align: right; min-width: 18px; padding: 2px 0; }
+  .live-chart { flex: 1; height: 68px; display: block; }
+  .subhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin: 12px 0 6px; }
+  .subhead h3 { margin: 0; }
+  .subhead span { color: var(--soft); font-size: 12px; }
+  .topic-row { display: grid; grid-template-columns: 140px 1fr 145px; gap: 8px; align-items: center;
+               font-size: 13px; margin: 5px 0; }
+  .topic-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+  .topic-track { position: relative; height: 10px; background: var(--panel); border-radius: 5px; }
+  .topic-bar { position: absolute; top: 0; bottom: 0; background: var(--tag); opacity: .45; border-radius: 5px; min-width: 6px; }
+  .topic-bar.hot { background: var(--bad); opacity: .65; }
+  .topic-dot { position: absolute; top: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink);
+               transform: translateX(-3px); }
+  .topic-span { color: var(--soft); font-size: 12px; text-align: right; font-family: ui-monospace, monospace; }
+  .blocks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .block-pill { font-size: 12px; font-family: ui-monospace, monospace; padding: 3px 8px; border-radius: 4px;
+                background: var(--card); border: 1px solid var(--line); color: var(--soft); }
+  .block-pill.bad { border-color: var(--bad); color: var(--bad); }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--soft); }
+</style>
+</head>
+<body>
+<header><b>strata</b><span>Paste text. Inspect readability, active topics, feedback, and sentence structure.</span></header>
+<main>
+  <section><textarea id="input" spellcheck="false" placeholder="Paste a reply here"></textarea></section>
+  <section id="out"><p class="empty">Paste text on the left to inspect readability, active topics, and sentence structure.</p></section>
+</main>
+<script>
+const CH = 7.4, SIN = 0.82, COS = 0.57, GAP = 30;
+const CORE = new Set(["compound", "flat", "fixed", "aux", "goeswith", "advmod:neg"]);
+const ROLE = new Set(["nsubj", "csubj", "obj", "cop", "mark", "cc", "punct", "expl"]);
+const CLAUSE = new Set(["advcl", "ccomp", "csubj", "acl", "parataxis", "xcomp"]);
+const RULES = {
+  reply_words: ["Total words", "Total words in the reply"],
+  hard_words: ["Rare long words", "Share of uncommon 3+ syllable words"],
+  block_words: ["Words per block", "Words in the largest paragraph or list"],
+  block_lines: ["Lines per block", "Lines in the tallest paragraph or list"],
+  sentence_words: ["Longest sentence", "Words in the longest sentence"],
+  breath_words: ["Pause spacing", "Max words without a comma, break, or bullet"],
+  line_ideas: ["Clauses per line", "Max clauses packed onto one line"],
+  idea_words: ["Words per clause", "Average words per clause; lower means less filler"],
+  gap: ["Modifier distance", "Max words between a word and what it modifies"],
+  peak_live: ["Active topics at once", "Max topics open simultaneously before wrapping up"]
+};
+const GROUPS = [
+  ["Length & blocks", ["reply_words", "hard_words", "block_words", "block_lines"]],
+  ["Sentences & lines", ["sentence_words", "breath_words", "line_ideas", "idea_words", "gap"]],
+  ["Topics", ["peak_live"]]
+];
+const KINDS = { prose: "Paragraph", item: "List", heading: "Heading", cell: "Table" };
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const W = s => s.length * CH;
+
+function build(tokens) {
+  const kids = tokens.map(() => []);
+  tokens.forEach((t, i) => t.head && kids[t.head - 1].push(i));
+  const rel = i => tokens[i].rel;
+  const clause = i => !tokens[i].head || CLAUSE.has(rel(i)) || (rel(i) === "conj" && ["VERB", "AUX"].includes(tokens[i].upos));
+  const words = i => [i, ...kids[i].filter(k => !clause(k) && rel(k) !== "punct").flatMap(k => words(k))].sort((a, b) => a - b);
+  const text = ids => ids.map(i => tokens[i].form).join(" ");
+  return { tokens, kids, rel, clause, words, text, pos: {} };
+}
+
+function slant(x, y, label, len) {
+  const ex = x + len * COS, ey = y + len * SIN;
+  return `<line x1="${x}" y1="${y}" x2="${ex}" y2="${ey}"/>` +
+    `<text transform="translate(${x + 6},${y + 4}) rotate(55)">${esc(label)}</text>`;
+}
+
+function hang(T, m) {
+  const cs = T.kids[m].find(k => T.rel(k) === "case");
+  if (cs === undefined) {
+    const label = T.text(T.words(m)), len = W(label) + 14;
+    return { w: len * COS + 10, h: len * SIN, draw: (x, y) => slant(x, y, label, len) };
+  }
+  const label = T.tokens[cs].form, len = Math.max(W(label) + 14, 34);
+  const s = seg(T, m, new Set(["case"]));
+  return { w: len * COS + s.w, h: len * SIN + s.h, draw: (x, y) => slant(x, y, label, len) + s.draw(x + len * COS, y + len * SIN) };
+}
+
+function seg(T, i, skip) {
+  const own = [i, ...T.kids[i].filter(k => CORE.has(T.rel(k)) || T.tokens[k].form === "not")].sort((a, b) => a - b);
+  const label = T.text(own);
+  const hangs = T.kids[i].filter(k => !own.includes(k) && !skip.has(T.rel(k)) && !T.clause(k)).map(k => hang(T, k));
+  const w = Math.max(W(label) + 20, hangs.reduce((s, g) => s + g.w, 12));
+  const h = Math.max(0, ...hangs.map(g => g.h));
+  return { w, h, draw(x, y) {
+    T.pos[i] = [x + w / 2, y];
+    let out = `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y}"/><text x="${x + 8}" y="${y - 5}">${esc(label)}</text>`;
+    let cx = x + 10;
+    for (const g of hangs) { out += g.draw(cx, y); cx += g.w; }
+    return out;
+  } };
+}
+
+function parts(T, c) {
+  const role = r => T.kids[c].find(k => T.rel(k) === r && !T.clause(k));
+  const subj = role("nsubj"), obj = role("obj"), cop = role("cop");
+  const skip = new Set([...ROLE, "conj"]);
+  const out = [];
+  if (subj !== undefined) out.push({ s: seg(T, subj, new Set()), mark: "subject" });
+  if (cop !== undefined) {
+    out.push({ s: seg(T, cop, new Set()), mark: "verb" });
+    out.push({ s: seg(T, c, skip), mark: "complement" });
+  } else out.push({ s: seg(T, c, skip), mark: "verb" });
+  if (obj !== undefined) out.push({ s: seg(T, obj, new Set()), mark: "object" });
+  return out;
+}
+
+function divider(kind, x, y) {
+  if (kind === "subject") return `<line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y + 10}"/>`;
+  if (kind === "object") return `<line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y}"/>`;
+  if (kind === "complement") return `<line x1="${x - 7}" y1="${y - 14}" x2="${x}" y2="${y}"/>`;
+  return "";
+}
+
+function row(T, c, y) {
+  const ps = parts(T, c);
+  let x = 12, out = "";
+  ps.forEach((p, n) => {
+    if (n) out += divider(ps[n - 1].mark === "subject" ? "subject" : p.mark, x, y);
+    out += p.s.draw(x, y);
+    x += p.s.w;
+  });
+  return { svg: out, w: x + 12, h: Math.max(0, ...ps.map(p => p.s.h)) };
+}
+
+function clauses(T) {
+  const order = [];
+  const walk = c => { order.push(c); T.kids[c].filter(k => T.clause(k)).forEach(walk); };
+  T.tokens.forEach((t, i) => !t.head && walk(i));
+  return order;
+}
+
+function link(T, c) {
+  const from = T.pos[T.tokens[c].head - 1], to = T.pos[c];
+  if (!from || !to) return "";
+  const tag = T.kids[c].filter(k => ["mark", "cc"].includes(T.rel(k))).map(k => T.tokens[k].form).join(" ");
+  return `<line class="link" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}"/>` +
+    `<text class="tag" x="${(from[0] + to[0]) / 2 + 6}" y="${(from[1] + to[1]) / 2}">${esc(tag)}</text>`;
+}
+
+function diagram(tokens) {
+  const T = build(tokens);
+  let y = 30, w = 0, svg = "";
+  const order = clauses(T);
+  for (const c of order) {
+    const r = row(T, c, y);
+    svg += r.svg; w = Math.max(w, r.w); y += r.h + GAP + 16;
+  }
+  svg += order.filter(c => T.tokens[c].head).map(c => link(T, c)).join("");
+  return `<svg width="${w}" height="${y - 10}">${svg}</svg>`;
+}
+
+function fmtMetric(rule, val) {
+  if (typeof val !== "number") return String(val);
+  if (rule === "hard_words") return `${(val * 100).toFixed(1)}%`;
+  if (rule === "idea_words") return val.toFixed(1);
+  return String(val);
+}
+
+function metricCard(rule, val, lim) {
+  const [label, desc] = RULES[rule] || [rule, rule];
+  const pct = lim > 0 ? Math.min(100, val / lim * 100).toFixed(0) : 0;
+  const bad = val > lim ? " bad" : "";
+  const tip = `${desc} (rule: ${rule})`;
+  return `<div class="metric${bad}" title="${esc(tip)}"><div class="metric-top">` +
+    `<span class="metric-name">${esc(label)}</span>` +
+    `<span class="metric-val">${fmtMetric(rule, val)} / ${fmtMetric(rule, lim)}</span></div>` +
+    `<div class="metric-track"><div class="metric-fill" style="width:${pct}%"></div></div></div>`;
+}
+
+function metricsGrid(result) {
+  const vals = result.values || {};
+  const lims = result.limits || {};
+  return GROUPS.map(([title, keys]) => {
+    const cards = keys.filter(k => lims[k] !== undefined).map(k => metricCard(k, vals[k] || 0, lims[k])).join("");
+    return cards ? `<h3>${esc(title)}</h3><div class="metrics">${cards}</div>` : "";
+  }).join("");
+}
+
+function problems(result) {
+  if (!result.problems.length) return "";
+  const items = result.problems.map(p => {
+    const [label, desc] = RULES[p.rule] || [p.rule, ""];
+    const where = p.line === null ? "Whole reply" : `Line ${p.line}`;
+    const tip = desc ? `${desc} (rule: ${p.rule})` : `rule: ${p.rule}`;
+    return `<li><b>${where}</b> · <span title="${esc(tip)}">${esc(label)}</span> ` +
+      `<code>${fmtMetric(p.rule, p.value)} / ${fmtMetric(p.rule, p.limit)}</code> — ${esc(p.fix)}</li>`;
+  }).join("");
+  return `<h3>Issues</h3><ul class="problems">${items}</ul>`;
+}
+
+function liveChart(m, limit) {
+  const live = m.live || [];
+  if (!live.length) return "";
+  const w = 600, h = 68, pad = 6;
+  const maxY = Math.max(limit || 1, ...live, 1);
+  const bw = w / live.length;
+  const bars = live.map((v, i) => {
+    const bh = (v / maxY) * (h - pad * 2);
+    const fill = limit && v > limit ? "var(--bad)" : "var(--tag)";
+    return `<rect x="${(i * bw + 1).toFixed(1)}" y="${(h - pad - bh).toFixed(1)}" ` +
+      `width="${Math.max(2, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" opacity="0.8">` +
+      `<title>Clause ${i + 1}: ${v} active topics</title></rect>`;
+  }).join("");
+  const ly = limit !== null ? (h - pad - (limit / maxY) * (h - pad * 2)).toFixed(1) : null;
+  const line = ly !== null ? `<line x1="0" y1="${ly}" x2="${w}" y2="${ly}" style="stroke:var(--bad);stroke-dasharray:4 3;stroke-width:1"/>` : "";
+  const limLeg = limit !== null ? `<span class="legend-item"><i class="swatch lim"></i>Dashed line = limit (${limit})</span>` : "";
+  return `<div class="chart-box"><div class="chart-head"><span>Active topics per clause</span>` +
+    `<div class="chart-legend"><span class="legend-item"><i class="swatch ok"></i>Within limit</span>` +
+    `<span class="legend-item"><i class="swatch over"></i>Over limit</span>${limLeg}</div></div>` +
+    `<div class="chart-body"><div class="chart-yaxis"><span>${maxY}</span><span>0</span></div>` +
+    `<svg class="live-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}${line}</svg></div></div>`;
+}
+
+function topicTracks(m) {
+  const maxClause = Math.max(1, m.clauses || 0, ...m.topics.map(t => t.last + 1));
+  const hot = new Set(m.peak_topics || []);
+  const rows = m.topics.map(t => {
+    const left = (t.first / maxClause * 100).toFixed(1);
+    const width = Math.max(2, ((t.last - t.first + 1) / maxClause * 100)).toFixed(1);
+    const occ = t.occ || [];
+    const dots = occ.map(i => `<span class="topic-dot" style="left:${((i + 0.5) / maxClause * 100).toFixed(1)}%"></span>`).join("");
+    const tip = `Lines ${t.first_line}–${t.last_line} · ${occ.length} mentions · avg gap ${t.mean_gap} clauses`;
+    return `<div class="topic-row"><span class="topic-lbl" title="${esc(t.label)}">${esc(t.label)}</span>` +
+      `<div class="topic-track" title="${esc(tip)}"><div class="topic-bar${hot.has(t.label) ? " hot" : ""}" style="left:${left}%;width:${width}%"></div>${dots}</div>` +
+      `<span class="topic-span" title="${esc(tip)}">L${t.first_line}–L${t.last_line} · ${occ.length} mentions</span></div>`;
+  }).join("");
+  return `<div class="subhead"><h3>Topic lifespans</h3><span>Bar = active span · Dot = mention · Red = part of peak</span></div>` +
+    (rows || `<p class="muted">No recurring topics.</p>`);
+}
+
+function blockPills(result) {
+  const limW = result.limits?.block_words ?? 999, limL = result.limits?.block_lines ?? 999;
+  const pills = (result.blocks || []).map(b => {
+    const bad = b.words > limW || b.lines > limL ? " bad" : "";
+    const kind = KINDS[b.kind] || b.kind;
+    return `<span class="block-pill${bad}">L${b.start}–L${b.end} · ${esc(kind)} · ${b.words}w, ${b.lines}L</span>`;
+  }).join("");
+  return `<div class="subhead"><h3>Paragraphs &amp; lists</h3><span>max ${limW}w · ${limL} lines</span></div>` +
+    `<div class="blocks">${pills}</div>`;
+}
+
+function macroSection(result) {
+  const m = result.macro;
+  if (!m) return "";
+  const isHybrid = m.source === "hybrid";
+  const engineTip = isHybrid
+    ? "Coreference resolution + dependency syntax (fastcoref + UD)"
+    : "Dependency syntax only (UD fallback)";
+  const badge = `<span class="badge${isHybrid ? " hybrid" : ""}" title="${engineTip}">${isHybrid ? "Coref + syntax" : "Syntax only"}</span>`;
+  const limit = result.limits && result.limits.peak_live !== undefined ? result.limits.peak_live : null;
+  const peakAt = m.peak_line ? ` (at line ${m.peak_line}: ${esc(m.peak_topics.join(", "))})` : "";
+  const meta = `<div class="macro-meta">` +
+    `<span>Peak active: <b>${m.peak_live} / ${limit ?? "-"}</b>${peakAt}</span>` +
+    `<span>Recurring topics: <b>${m.topics_count}</b></span>` +
+    `<span title="Average clauses between repeated mentions of a topic">Avg mention gap: <b>${m.topic_jump} clauses</b></span>` +
+    `</div>`;
+  return `<h2>Active Topics Over Time ${badge}</h2>${meta}${liveChart(m, limit)}${topicTracks(m)}${blockPills(result)}`;
+}
+
+function show(result) {
+  if (result.error) {
+    out.innerHTML = `<div class="summary">${esc(result.error)}</div>`;
+    return;
+  }
+  const ok = result.passed;
+  const n = result.problems.length;
+  const issueText = n === 0 ? "All checks passed" : n === 1 ? "1 issue" : `${n} issues`;
+  const summary = `<div class="summary">` +
+    `<span class="verdict ${ok ? "pass" : "fail"}">${ok ? "PASS" : "FAIL"}</span>` +
+    `<span><b>${result.words}</b> words</span>` +
+    `<span class="meta">${issueText}</span>` +
+    `<span class="meta" title="Penalty score across all rules; lower is better">Load score <b>${result.loss}</b></span>` +
+    `</div>`;
+  const figures = result.sentences.map(s =>
+    `<figure><figcaption>Line ${s.line} · ${s.words} words · ${s.clauses} clauses</figcaption>${diagram(s.tokens)}</figure>`).join("");
+  const feedback = `<h2>Agent feedback</h2><pre class="shape">${esc(result.llm_feedback || "")}</pre>` +
+    `<details><summary>Detailed report</summary><pre class="shape">${esc(result.report || "")}</pre></details>`;
+  out.innerHTML = `<h2>Readability &amp; limits</h2>${summary}${metricsGrid(result)}${problems(result)}` +
+    macroSection(result) +
+    feedback +
+    `<h2>Sentence diagrams</h2><p class="muted">Clause trees showing subjects, verbs, modifiers, and clause links.</p>${figures}`;
+}
+
+let timer;
+input.addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = setTimeout(async () => show(await (await fetch("/", { method: "POST", body: input.value })).json()), 300);
+});
+</script>
+</body>
+</html>

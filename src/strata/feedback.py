@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import dialog
-from .constants import ASKED, BAND, CLAMP, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
+from .constants import ANSWERS, ASKED, BAND, CLAMP, HARD_MIN_WORDS, PREFS, QUESTION, QUIET, SHRINK, WHOLE_BAND
 
 
 def load(path: Path, default):
@@ -28,8 +28,9 @@ def near(value: float, limit: float, whole: bool) -> bool:
 
 def borderline(result: dict) -> dict:
     limits, defaults = result["limits"], result["defaults"]
+    skipped = {"hard_words"} if result.get("counted_words", HARD_MIN_WORDS) < HARD_MIN_WORDS else set()
     return {rule: value for rule, value in result["values"].items()
-            if limits.get(rule) and near(value, limits[rule], isinstance(defaults.get(rule), int))}
+            if rule not in skipped and limits.get(rule) and near(value, limits[rule], isinstance(defaults.get(rule), int))}
 
 
 def ask(reply: str, result: dict, prefs: Path) -> None:
@@ -64,6 +65,12 @@ def learn(prefs: dict, question: dict, good: bool) -> dict:
     return prefs
 
 
+def keep(reply: str, good: bool) -> None:
+    ANSWERS.parent.mkdir(parents=True, exist_ok=True)
+    with ANSWERS.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"reply": reply, "good": good, "time": time.time()}) + "\n")
+
+
 def answer(path: str) -> None:
     question = load(Path(path), None)
     Path(path).unlink(missing_ok=True)
@@ -72,5 +79,6 @@ def answer(path: str) -> None:
     near = ", ".join(f"{rule} {value}/{question['limits'][rule]}" for rule, value in question["values"].items())
     good = dialog.ask(question["reply"], f"Near the limit: {near}\nWas this reply good?")
     if good is not None:
+        keep(question["reply"], good)
         prefs = Path(question.get("prefs", PREFS))
         save(prefs, learn(load(prefs, {}), question, good))
