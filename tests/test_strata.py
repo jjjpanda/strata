@@ -22,7 +22,6 @@ from strata import (
 )
 from strata.cli import main, run
 from strata.markdown import spans
-from strata.shape import fix
 from strata.text import blocks, clean, lines
 from strata.web import analyze, build_server
 
@@ -39,6 +38,10 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("STRATA_COREF_URL", "off")
     monkeypatch.setattr(coref, "DEFAULT_STATE", tmp_path / "coref.json")
     return tmp_path
+
+
+def clause_texts(parser, text):
+    return [c["text"] for c in score(text, parser=parser)["clauses"]]
 
 
 def rules(result):
@@ -184,7 +187,7 @@ def test_check_exit_codes(tmp_path, capsys):
     assert out["values"]["line_ideas"] == 3 and "line_ideas" in out["report"]
     assert run(["score", str(good)]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys() and "fixed" not in out
+    assert out["defaults"] == LIMITS and out["values"].keys() == LIMITS.keys() and "outline" not in out
 
 
 def test_empty_reply_has_every_value():
@@ -322,13 +325,6 @@ def test_long_breath_fails(parser):
     assert "breath_words" not in rules(score("We rerun the build every night, so the team sees it at nine.", parser=parser))
 
 
-def test_fix_nests_clauses_and_passes(parser):
-    shaped = fix("Run the test, and if it fails, check the log.\n\n```\nkeep, and if so, this\n```", parser=parser)
-    assert shaped.splitlines()[:3] == ["- Run the test,", "  - and if it fails,", "- check the log."]
-    assert shaped.endswith("```\nkeep, and if so, this\n```")
-    assert score(shaped, parser=parser)["passed"]
-
-
 @pytest.mark.parametrize("text", [
     "Skip it for now, and check it later.",
     "The build failed because of the cache, and it stopped because of the disk.",
@@ -337,32 +333,32 @@ def test_prepositional_phrases_are_not_clauses(parser, text):
     assert score(text, parser=parser)["values"]["line_ideas"] == 2
 
 
-@pytest.mark.parametrize("text, shaped", [
+@pytest.mark.parametrize("text, clauses", [
     ("Run the test before checking the log and after clearing the cache.",
-     "- Run the test\n  - before checking the log\n  - and after clearing the cache."),
+     ["Run the test", "before checking the log", "and after clearing the cache"]),
     ("Stop after checking the log or before running the test.",
-     "- Stop after checking the log\n  - or before running the test."),
+     ["Stop", "after checking the log", "or before running the test"]),
     ("It failed; we retried; it passed; we left.",
-     "- It failed;\n  - we retried;\n  - it passed;\n  - we left."),
+     ["It failed", "we retried", "it passed", "we left"]),
     ("It failed, we retried, it passed, we left.",
-     "- It failed,\n  - we retried,\n  - it passed,\n  - we left."),
+     ["It failed", "we retried", "it passed", "we left"]),
     ("Run the test before checking the log and before the server starts up.",
-     "- Run the test\n  - before checking the log\n  - and before the server starts up."),
+     ["Run the test", "before checking the log", "and before the server starts up"]),
     ("Use the cache, then check the log and report any errors.",
-     "- Use the cache,\n- then check the log\n- and report any errors."),
+     ["Use the cache", "then check the log", "and report any errors"]),
     ("Check the logs and re-run the test.",
-     "Check the logs and re-run the test."),
+     ["Check the logs", "and re-run the test"]),
     ("Run the test, and if it fails we can try again.",
-     "- Run the test,\n  - and if it fails\n- we can try again."),
+     ["Run the test", "and if it fails", "we can try again"]),
     ("Run it before the server starts and before the client connects.",
-     "- Run it\n  - before the server starts\n  - and before the client connects."),
+     ["Run it", "before the server starts", "and before the client connects"]),
     ("The system failed because the server stopped and because the cache was cleared.",
-     "- The system failed\n  - because the server stopped\n  - and because the cache was cleared."),
+     ["The system failed", "because the server stopped", "and because the cache was cleared"]),
     ("I ran the test, then checked the log, then fixed the bug.",
-     "- I ran the test,\n- then checked the log,\n- then fixed the bug."),
+     ["I ran the test", "then checked the log", "then fixed the bug"]),
 ])
-def test_fix_splits_joined_gerunds_and_spliced_clauses(parser, text, shaped):
-    assert fix(text, parser=parser) == shaped
+def test_joined_gerunds_and_spliced_clauses_split(parser, text, clauses):
+    assert clause_texts(parser, text) == clauses
 
 
 @pytest.mark.parametrize("text, ideas", [
@@ -382,8 +378,8 @@ def test_joined_and_sequential_clauses_count_once(parser, text, ideas):
     assert score(text, parser=parser)["values"]["line_ideas"] == ideas
 
 
-def test_fix_keeps_hyphenated_verb_intact(parser):
-    assert fix("Check the logs and re-run the test.", {"line_ideas": 1}, parser=parser) == "- Check the logs\n- and re-run the test."
+def test_hyphenated_verb_stays_intact(parser):
+    assert clause_texts(parser, "Check the logs and re-run the test.") == ["Check the logs", "and re-run the test"]
 
 
 def test_leading_conjunction_stays_on_its_clause(parser):
@@ -393,79 +389,82 @@ def test_leading_conjunction_stays_on_its_clause(parser):
 
 
 @pytest.mark.parametrize("aside", ["(it was down)", "[it was down]", "{it was down}", "((it was down))", "( it was down )"])
-def test_fix_keeps_opening_brackets_with_the_clause(parser, aside):
+def test_bracketed_aside_is_its_own_clause(parser, aside):
     text = f"Restart the server {aside} and check the logs."
-    shaped = fix(text, {"line_ideas": 1}, parser)
-    assert shaped.splitlines() == ["- Restart the server", f"  - {aside}", "- and check the logs."]
+    assert clause_texts(parser, text) == ["Restart the server", "it was down", "and check the logs"]
 
 
-def test_fix_keeps_code_links_and_items(parser):
-    shaped = fix("- I think `make` broke, so we wait until [the build](http://x.y) is green.\n- ok", parser=parser)
-    assert shaped.splitlines()[0] == "- I think `make` broke,"
-    assert "[the build](http://x.y)" in shaped and shaped.endswith("\n- ok")
-    assert all(line.startswith(("- ", "  ")) for line in shaped.splitlines())
-
-
-def test_fix_leaves_good_text_alone(parser):
-    good = "# Plan\n\nRun the test.\n> quoted, and if so, kept as is."
-    assert fix(good, parser=parser) == good
-
-
-@pytest.mark.parametrize("extra", ["🎉", "✅ 🎉", "...", ":)", "Ph3q is here.", "Ph0q uses `x`.", "It is a`x`b."])
-def test_fix_keeps_wordless_tails_and_slot_lookalikes(parser, extra):
-    long = "The cache was stale so the build failed, and the server restarted because the disk was full, so the log was lost."
-    shaped = fix(f"{long} {extra}", parser=parser)
-    assert shaped.count("\n") > 1 and shaped.endswith(extra)
-
-
-@pytest.mark.parametrize("text, kept", [
-    ("I ran the test and `x`ing the file, and the server restarted.", "`x`ing"),
-    ("the cache was stale, Ph3qx it, if it fails, so the log was lost.", "Ph3qx"),
-    ("🎉 ! The cache was stale so the build failed, and the disk was full, so the log was lost.", "🎉 ! The cache"),
+@pytest.mark.parametrize("text", [
+    "**Root cause:** the cache was cleared, so the build failed.",
+    "- **Root cause**: the cache was cleared, so the build failed.",
+    "- [x] **Root cause** — the cache was cleared, so the build failed.",
+    "✅ __Root cause.__ The cache was cleared, so the build failed.",
+    "- **1. Setup:** The cache was cleared, so the build failed.",
+    "**1. Setup:** The cache was cleared, so the build failed.",
+    "- **Input -> Output:** The cache was cleared, so the build failed.",
 ])
-def test_fix_never_cuts_glued_code_or_leads(parser, text, kept):
-    shaped = fix(text, {"line_ideas": 1}, parser)
-    assert kept in shaped and " ".join(shaped.replace("- ", "").split()) == text
+def test_bold_label_is_parsed_apart_from_its_text(parser, text):
+    result = score(text, parser=parser)
+    assert [(c["role"], c["parent"]) for c in result["clauses"]] == [("label", None), ("main", None), ("parataxis", 1)]
+    assert result["clauses"][1]["text"].lower() == "the cache was cleared"
+    assert result["values"]["line_ideas"] == 2
 
 
-@pytest.mark.parametrize("mark", ["*", "_", "**", "***", "~~"])
-def test_fix_never_splits_emphasis(parser, mark):
-    crossing = f"{mark}We rerun it because the cache was cleared, and the build failed{mark}, so we need to check the logs again."
-    assert fix(crossing, parser=parser) == crossing
-    inside = f"The build failed because {mark}the cache{mark} was cleared, so we need to check 2 * 3 logs again."
-    shaped = fix(inside, parser=parser)
-    assert shaped != inside and f"{mark}the cache{mark}" in shaped
+def test_bold_label_with_its_own_subject_counts_as_an_idea(parser):
+    assert score("**The guard blocks it:** the rule failed.", parser=parser)["values"]["line_ideas"] == 2
 
 
-@pytest.mark.parametrize("mark", ["*", "_", "**", "__", "***", "~~"])
-@pytest.mark.parametrize("text, bullet", [
-    ("Plain text comes first, and {0}bold text comes later{0}, so the split lands between them when it runs.", "and {0}bold text comes later{0},"),
-    ("The parser reads the line and it drops a mark, {0}so it fails{0} when the line starts bold.", "{0}so it fails{0}"),
-    ("{0}The fix works on long lines{0}, but it drops a mark when the line starts bold.", "{0}The fix works on long lines{0},"),
-])
-def test_fix_keeps_every_mark_with_its_words(parser, mark, text, bullet):
-    shaped = fix(text.format(mark), parser=parser)
-    assert bullet.format(mark) in [row.strip().removeprefix("- ") for row in shaped.splitlines()]
+def test_zero_idea_label_does_not_win_line_ideas_target(parser):
+    detail_a = report(score("- **Run the tests and check the log:** Deploy it. Wait. Retry.", parser=parser), detail=True)
+    assert "Put each sentence on its own line." in detail_a
+    assert "and check the log" not in detail_a
+    detail_b = report(score("- **Status:** Run the tests. Deploy the app. Notify the team.", parser=parser), detail=True)
+    assert "Run the tests" in detail_b
+    assert "Status  (main)" not in detail_b
 
 
-def test_fix_command_writes(tmp_path):
-    reply = tmp_path / "reply.md"
-    reply.write_text("Run the test, and if it fails, check the log.\n", encoding="utf-8")
-    assert run(["fix", str(reply), "--write"]) == 0
-    assert reply.read_text(encoding="utf-8").startswith("- Run the test,\n")
+def test_label_does_not_split_links_or_inline_code(parser):
+    link_res = score("- [**Root cause:** detail](https://example.com) broke the build.", parser=parser)
+    assert link_res["values"]["line_ideas"] == 1
+    assert all("detail](link" not in c["text"] for c in link_res["clauses"])
+    code_text = "- `**Root cause:** detail` and `foo_bar` broke the build."
+    assert lines(code_text)[0].sentences == ["code and code broke the build."]
+    code_res = score(code_text, parser=parser)
+    assert [c["text"] for c in code_res["clauses"]] == ["`**Root cause:** detail` and `foo_bar` broke the build"]
 
 
-def test_score_command_offers_the_fix(tmp_path, capsys):
+def test_bold_line_is_a_heading_but_bold_words_stay_in_their_sentence(parser):
+    titled = score("**Tests pass**\nThe guard blocks it because the rule fails.", parser=parser)
+    assert [c["text"] for c in titled["clauses"]] == ["Tests pass", "The guard blocks it", "because the rule fails"]
+    inline = score("**Parser** reads the file.\nWe saw\n**the old cache**\nin the log.", parser=parser)
+    assert [c["text"] for c in inline["clauses"]] == ["Parser reads the file", "We saw the old cache in the log"]
+
+
+def test_short_bold_text_is_not_a_drawing():
+    assert [line.kind for line in lines("**A:** ok\n***\n*****\n**|** + **|**")] == ["prose", "break", "break", "break"]
+
+
+def test_score_command_lists_clauses(tmp_path, capsys):
     bad = tmp_path / "bad.md"
     bad.write_text("Run the test, and if it fails, check the log.", encoding="utf-8")
     run(["score", str(bad)])
-    assert json.loads(capsys.readouterr().out)["fixed"].startswith("- Run the test,\n")
+    assert json.loads(capsys.readouterr().out)["outline"].splitlines() == [
+        "1. L1 main 3w: Run the test",
+        "2. L1 conj 4w ->1: and … check the log",
+        "3. L1 advcl 3w ->2: if it fails",
+    ]
+
+
+def test_clause_list_keeps_code_contractions_and_shared_topics(parser):
+    result = score("The `x y` cache didn't clear.\n\nSo we clear the cache.", parser=parser)
+    assert [(c["line"], c["text"], c["words"], c["topics"]) for c in result["clauses"]] == [
+        (1, "The `x y` cache didn't clear", 5, ["cache"]), (3, "So we clear the cache", 5, ["cache"])]
 
 
 def test_page_analysis_has_trees_and_blocks(parser):
     result = analyze("Run the test, and if it fails, check the log.", {}, parser)
     assert [t["form"] for t in result["sentences"][0]["tokens"]][:2] == ["Run", "the"]
-    assert not result["passed"] and "fixed" not in result
+    assert not result["passed"] and "outline" not in result
     assert result["blocks"] and result["llm_feedback"].startswith("FAIL")
 
 
@@ -499,7 +498,7 @@ def test_serve_routes(parser):
         assert b"Sentence diagrams" in html and b"/edit" not in html
         data = json.loads(urlopen(url, b"Run the test, and if it fails, check the log.").read())
         assert not data["passed"] and "FAIL" in data["report"]
-        assert "fixed" not in data and data["blocks"] and data["sentences"][0]["tokens"]
+        assert "outline" not in data and data["blocks"] and data["sentences"][0]["tokens"]
     finally:
         idle.close()
         server.shutdown()
@@ -756,7 +755,7 @@ def test_coref_has_no_silent_fallback(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("argv, code", [
     (["check", "missing.md"], 1), (["check", "-", "--bogus"], 1), (["nope"], 1), (["--help"], 0),
-    (["check", "-"], 3), (["fix", "-", "--line-ideas", "0.5"], 3), (["check", "-", "--line-ideas", "3"], 0),
+    (["check", "-"], 3), (["check", "-", "--line-ideas", "3"], 0),
 ])
 def test_exit_code_separates_failed_reply_from_error(argv, code, monkeypatch):
     monkeypatch.setattr("sys.argv", ["strata", *argv])
@@ -893,45 +892,11 @@ def test_macro_multiline_sentence_coref_mapping(parser):
     assert gw_topics[0]["last_line"] == 5
 
 
-def test_indented_code_untouched_while_nested_bullets_reshape(parser):
-    indented = "    # Run the test, and if it fails, check the log.\n"
-    assert fix(indented, parser=parser) == indented
-    nested = "- Top\n  - Sub\n    - Run the test, and if it fails, check the log.\n"
-    shaped = fix(nested, parser=parser)
-    assert shaped != nested
-    assert "      - " in shaped
-
-
-def test_fence_in_nested_list_is_untouched(parser):
-    text = "- Top\n  - Sub\n    ```python\n    # Run the test, and if it fails, check the log.\n    ```\n"
-    assert fix(text, parser=parser) == text
-
-
 @pytest.mark.parametrize("lead", ["1. Top\n\n", "10. Top\n\n", "- Top\n\n", "- Top\n  - Sub\n    ```\n    x = 1\n    ```\n\n"])
 @pytest.mark.parametrize("mark", ["", "- "])
 def test_indented_list_text_is_prose(lead, mark):
     last = lines(f"{lead}    {mark}Run foo.py now.\n")[-1]
     assert last.plain and last.text == "Run foo.py now."
-
-
-def test_mismatched_fences_keep_inner_lines_untouched(parser):
-    mixed = "```\n~~~\nRun the test, and if it fails, check the log.\n~~~\n```\n"
-    assert fix(mixed, parser=parser) == mixed
-    four_ticks = "````\n```\nRun the test, and if it fails, check the log.\n```\n````\n"
-    assert fix(four_ticks, parser=parser) == four_ticks
-
-
-def test_ordered_list_indents_nested_bullets_by_marker_width(parser):
-    import mistune
-
-    src = "1. Run the test, and if it fails, check the log."
-    out = fix(src, parser=parser)
-    child_lines = [ln for ln in out.splitlines()[1:] if ln.strip()]
-    assert child_lines and all(ln.startswith("   - ") for ln in child_lines)
-    ast = mistune.create_markdown(renderer="ast")(out)
-    assert len(ast) == 1 and ast[0]["type"] == "list" and ast[0]["attrs"]["ordered"] is True
-    children = ast[0]["children"][0]["children"]
-    assert any(node["type"] == "list" and node["attrs"]["ordered"] is False for node in children)
 
 
 def test_quoted_sentences_preserve_source_order(parser):
@@ -1016,85 +981,63 @@ def test_zero_valued_limits_handle_pass_and_fail(parser):
     assert hw["severity"] > 1
 
 
-def test_fix_write_scores_before_modifying_file(tmp_path, monkeypatch):
-    src = tmp_path / "note.md"
-    original = "Run the test, and if it fails, check the log.\n"
-    src.write_text(original, encoding="utf-8")
-
-    def boom(*args, **kwargs):
-        raise coref.CorefError("not ready")
-
-    monkeypatch.setenv("STRATA_COREF_URL", "http://127.0.0.1:1/coref")
-    with monkeypatch.context() as m:
-        m.setattr(coref, "predict", boom)
-        with pytest.raises(coref.CorefError):
-            run(["fix", str(src), "--write"])
-    assert src.read_text(encoding="utf-8") == original
-
-    many = tmp_path / "many.md"
-    many.write_text("One.\nTwo.\nThree.\nFour.\nFive.\n", encoding="utf-8")
-    assert run(["fix", str(many), "--write", "--block-lines", "4", "--no-coref"]) == 3
-    assert many.read_text(encoding="utf-8").startswith("- One.")
-
-
-@pytest.mark.parametrize("text, shaped", [
+@pytest.mark.parametrize("text, clauses", [
     ("Now let's run the tests on the server and check the logs.",
-     "- Now let's run the tests on the server\n- and check the logs."),
+     ["Now let's run the tests on the server", "and check the logs"]),
     ("Let's run the tests on the server and check the logs.",
-     "- Let's run the tests on the server\n- and check the logs."),
+     ["Let's run the tests on the server", "and check the logs"]),
     ("First, let's fix the parser, and then let's run the tests on the server.",
-     "- First, let's fix the parser,\n- and then let's run the tests on the server."),
+     ["First let's fix the parser", "and then let's run the tests on the server"]),
 ])
-def test_lets_stays_whole_and_shares_verb_bullet(parser, text, shaped):
+def test_lets_stays_whole_and_shares_verb_bullet(parser, text, clauses):
     assert score(text, parser=parser)["values"]["line_ideas"] == 2
-    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
+    assert clause_texts(parser, text) == clauses
 
 
-@pytest.mark.parametrize("text, shaped", [
+@pytest.mark.parametrize("text, clauses", [
     ("Run the test and, if it fails, check the log.",
-     "- Run the test\n  - and, if it fails,\n- check the log."),
+     ["Run the test", "and … check the log", "if it fails"]),
     ("Open the file and, when it loads, save a copy.",
-     "- Open the file\n  - and, when it loads,\n- save a copy."),
+     ["Open the file", "and … save a copy", "when it loads"]),
     ("Stop the server and, once it exits, delete the cache.",
-     "- Stop the server\n  - and, once it exits,\n- delete the cache."),
+     ["Stop the server", "and … delete the cache", "once it exits"]),
     ("Stop the server and after it exits, delete the cache.",
-     "- Stop the server\n  - and after it exits,\n- delete the cache."),
+     ["Stop the server", "and after it exits", "delete the cache"]),
     ("Save the file and before it closes, make a copy.",
-     "- Save the file\n  - and before it closes,\n- make a copy."),
+     ["Save the file", "and before it closes", "make a copy"]),
     ("Stop the server and once it exits, delete the cache.",
-     "- Stop the server\n  - and once it exits,\n- delete the cache."),
+     ["Stop the server", "and once it exits", "delete the cache"]),
     ("Run the tests and after they pass, merge the branch.",
-     "- Run the tests\n  - and after they pass,\n- merge the branch."),
+     ["Run the tests", "and … merge the branch", "after they pass"]),
     ("We stop the server and after it exits, we delete the cache.",
-     "- We stop the server\n  - and after it exits,\n- we delete the cache."),
+     ["We stop the server", "and … we delete the cache", "after it exits"]),
     ("Run the tests and, if they pass, merge the branch.",
-     "- Run the tests\n  - and, if they pass,\n- merge the branch."),
+     ["Run the tests", "and if they pass", "merge the branch"]),
     ("Run the tests and when they pass deploy the app.",
-     "- Run the tests\n  - and when they pass\n- deploy the app."),
+     ["Run the tests", "and when they pass", "deploy the app"]),
     ("Open the file and when it loads save a copy.",
-     "- Open the file\n  - and when it loads\n- save a copy."),
+     ["Open the file", "and when it loads", "save a copy"]),
     ("Run the build and if it fails check the log.",
-     "- Run the build\n  - and if it fails\n- check the log."),
+     ["Run the build", "and if it fails", "check the log"]),
     ("Run the tests and if they help fix bugs, keep them.",
-     "- Run the tests\n  - and if they help fix bugs,\n- keep them."),
+     ["Run the tests", "and … keep them", "if they help fix bugs"]),
     ("Run the tests and if they help fix bugs keep them.",
-     "- Run the tests\n  - and if they help fix bugs\n- keep them."),
+     ["Run the tests", "and if they help fix bugs", "keep them"]),
 ])
-def test_intervening_condition_counts_once_and_keeps_clause(parser, text, shaped):
+def test_intervening_condition_counts_once_and_keeps_clause(parser, text, clauses):
     assert score(text, parser=parser)["values"]["line_ideas"] == 3
-    assert fix(text, parser=parser) == shaped
-    assert score(shaped, parser=parser)["passed"]
+    assert clause_texts(parser, text) == clauses
 
 
 def test_steps_after_a_condition_stay_at_top_level(parser):
     text = "Run the tests and, if they pass, deploy the app and notify the team."
     assert score(text, parser=parser)["values"]["line_ideas"] == 4
-    assert fix(text, parser=parser) == "- Run the tests\n  - and, if they pass,\n- deploy the app\n- and notify the team."
+    assert clause_texts(parser, text) == ["Run the tests", "and if they pass", "deploy the app", "and notify the team"]
 
 
 def test_joined_conditions_stay_together(parser):
     text = "Wait if the tests fail and the log is empty."
-    assert fix(text, parser=parser) == "- Wait if the tests fail\n  - and the log is empty."
+    assert clause_texts(parser, text) == ["Wait", "if the tests fail", "and the log is empty"]
 
 
 def test_infinitive_stays_in_the_condition(parser):
@@ -1133,28 +1076,26 @@ def test_hyphenated_compounds_score_alphabetic_parts(parser):
 
 
 def test_conjunction_after_aside_starts_second_clause(parser):
-    shaped = fix("We can run the test, I think, and see if it works.", parser=parser)
-    assert shaped == "- We can run the test,\n  - I think,\n- and see if it works."
+    assert clause_texts(parser, "We can run the test, I think, and see if it works.") == ["We can run the test", "I think", "and see", "if it works"]
 
 
 def test_conjunction_inside_subject_stays_with_subject(parser):
-    shaped = fix("The items and all of their descendants are still present, and may be reinserted at another point in the tree, "
-                 "but will not be displayed.", parser=parser)
-    assert shaped.startswith("- The items and all of their descendants are still present,\n")
+    text = "The items and all of their descendants are still present, and may be reinserted at another point in the tree, but will not be displayed."
+    assert clause_texts(parser, text)[0] == "The items and all of their descendants are still present"
 
 
-@pytest.mark.parametrize("text, shaped", [
+@pytest.mark.parametrize("text, clauses", [
     ("Keep the tests if possible and if they help catch bugs.",
-     "- Keep the tests\n  - if possible\n  - and if they help catch bugs."),
+     ["Keep the tests", "if possible", "and if they help catch bugs"]),
     ("Use the cache if you can and if it makes builds run faster.",
-     "- Use the cache\n  - if you can\n  - and if it makes builds run faster."),
+     ["Use the cache", "if you can", "and if it makes builds run faster"]),
     ("Use it when you can and when it lets users skip steps.",
-     "- Use it\n  - when you can\n  - and when it lets users skip steps."),
+     ["Use it", "when you can", "and when it lets users skip steps"]),
     ("Run the tests if you can and if they pass deploy the app.",
-     "- Run the tests\n  - if you can\n  - and if they pass\n- deploy the app."),
+     ["Run the tests", "if you can", "and if they pass", "deploy the app"]),
 ])
-def test_bare_complement_stays_in_a_joined_condition(parser, text, shaped):
-    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
+def test_bare_complement_stays_in_a_joined_condition(parser, text, clauses):
+    assert clause_texts(parser, text) == clauses
 
 
 def test_bare_complement_in_a_joined_condition_is_no_idea(parser):
@@ -1162,20 +1103,20 @@ def test_bare_complement_in_a_joined_condition_is_no_idea(parser):
     assert score(text, parser=parser)["values"]["line_ideas"] == 3
 
 
-@pytest.mark.parametrize("text, shaped", [
+@pytest.mark.parametrize("text, clauses", [
     ("It failed, so I tried again, but it still failed.",
-     "- It failed,\n  - so I tried again,\n  - but it still failed."),
+     ["It failed", "so I tried again", "but it still failed"]),
     ("But it failed, so I tried again.",
-     "- But it failed,\n  - so I tried again."),
+     ["But it failed", "so I tried again"]),
     ("It was late, so I left, but she stayed.",
-     "- It was late,\n  - so I left,\n  - but she stayed."),
+     ["It was late", "so I left", "but she stayed"]),
     ("The build broke, so we fixed it, and the tests passed.",
-     "- The build broke,\n  - so we fixed it,\n  - and the tests passed."),
+     ["The build broke", "so we fixed it", "and the tests passed"]),
     ("It failed and broke, so I tried again.",
-     "- It failed\n- and broke,\n  - so I tried again."),
+     ["It failed", "and broke", "so I tried again"]),
 ])
-def test_conjunction_moves_to_the_clause_it_starts(parser, text, shaped):
-    assert fix(text, {"line_ideas": 1}, parser=parser) == shaped
+def test_conjunction_moves_to_the_clause_it_starts(parser, text, clauses):
+    assert clause_texts(parser, text) == clauses
 
 
 @pytest.mark.parametrize("text, topics", [

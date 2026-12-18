@@ -7,8 +7,7 @@ from pathlib import Path
 
 from . import coref, feedback
 from .constants import COREF_PORT
-from .score import LIMITS, report, score
-from .shape import fix
+from .score import LIMITS, outline, report, score
 from .web import serve
 
 REPLY_FAILED = 3
@@ -24,16 +23,15 @@ def build() -> argparse.ArgumentParser:
     corefed = commands.add_parser("coref", help="Run the local fastcoref daemon")
     corefed.add_argument("--port", type=int, default=COREF_PORT)
     corefed.add_argument("--idle", type=float, default=None)
-    for name in ("check", "score", "fix", "loss"):
+    for name in ("check", "score", "loss"):
         command = commands.add_parser(name)
         command.add_argument("file", help="Markdown file, or - for stdin")
-        command.add_argument("--write", action="store_true", help="fix: rewrite the file in place")
-        command.add_argument("--detail", action="store_true", help="Add sentence diagrams, fixes, limits and defaults")
+        command.add_argument("--detail", action="store_true", help="Add sentence diagrams, limits and defaults")
         command.add_argument("--ask", action="store_true", help="Ask the user about a reply near a limit")
         command.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
         for key in LIMITS:
             command.add_argument(f"--{key.replace('_', '-')}", type=float, dest=key)
-    for name in ("check", "score", "fix", "loss", "serve"):
+    for name in ("check", "score", "loss", "serve"):
         commands.choices[name].add_argument("--no-coref", action="store_true", help="Score without fastcoref")
     return parser
 
@@ -61,7 +59,7 @@ def run(argv: list[str] | None = None) -> int:
         return 0
     reply = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
     limits = {**prefs, **{key: getattr(args, key) for key in LIMITS if getattr(args, key) is not None}}
-    return fixed(args, reply, limits) if args.command == "fix" else checked(args, reply, limits)
+    return checked(args, reply, limits)
 
 
 def checked(args, reply: str, limits: dict) -> int:
@@ -75,21 +73,11 @@ def checked(args, reply: str, limits: dict) -> int:
         print(result["loss"])
         return 0
     if args.command == "score":
-        shaped = {} if result["passed"] else {"fixed": fix(reply, limits)}
-        print(json.dumps({**result, "report": report(result), **shaped}, ensure_ascii=False, indent=2))
+        listed = {} if result["passed"] else {"outline": outline(result)}
+        print(json.dumps({**result, "report": report(result), **listed}, ensure_ascii=False, indent=2))
         return 0
     print(report(result, args.detail))
     return 0 if result["passed"] else REPLY_FAILED
-
-
-def fixed(args, reply: str, limits: dict) -> int:
-    shaped = fix(reply, limits)
-    passed = score(shaped, limits)["passed"]
-    if args.write and args.file != "-":
-        Path(args.file).write_text(shaped, encoding="utf-8")
-    else:
-        print(shaped, end="")
-    return 0 if passed else REPLY_FAILED
 
 
 def main() -> None:

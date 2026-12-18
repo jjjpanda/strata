@@ -30,7 +30,7 @@ echo "The build failed because the cache was cleared, so we need to rerun it." |
 FAIL {"line_ideas": {"value": 3, "limit": 2, "line": 1}}
 ```
 
-`check --detail` adds diagrams, fixes, `limits` and `defaults`:
+`check --detail` adds diagrams, `limits` and `defaults`:
 
 ```
 line 1: line_ideas 3/2. Put one idea on each line. Break before 'because the cache was'. Use a new line, a bullet or an arrow.
@@ -51,11 +51,10 @@ Default limits:
 
 ## Commands
 
-- `score` — full JSON output, plus a `fixed` reshape on failure.
-- `fix` — puts each clause on a nested bullet (`--write` edits in place).
+- `score` — full JSON output. `clauses` gives each clause's line, role, words, parent and topics; on failure, `outline` lists them as text.
 - `loss` — prints the loss score.
 
-Run `strata --help` for all flags. `check` and `fix` exit 3 when the reply fails. Every command exits 1 on an error.
+Run `strata --help` for all flags. `check` exits 3 when the reply fails. Every command exits 1 on an error.
 
 Strata reads plain Markdown. Agent hooks send JSON, so pull the reply out first, as [agent-guard](https://github.com/jjjpanda/agent-guard) does.
 

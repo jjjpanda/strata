@@ -3,7 +3,7 @@ import itertools
 import re
 from collections import defaultdict, deque
 
-from .text import CODE, LINK, QUOTE, QUOTED, URL, WIKI, Unit, inline_code
+from .text import CODE, LINK, QUOTE, QUOTED, URL, WIKI, Unit, inline_code, words
 from .tree import Tree
 
 HEAD_SKIP_RELS = {"compound", "flat", "fixed", "goeswith"}
@@ -83,17 +83,43 @@ def line_placeholders(markdown: str) -> Placeholders:
     return labels
 
 
-def ordered_clauses(tree: Tree) -> list[list[int]]:
+def ordered_clauses(tree: Tree) -> list[tuple]:
     items = []
     for c in tree.clauses:
         idxs = tree.span(c, hidden=False) or [c]
-        items.append((min(idxs), idxs))
+        items.append((c, idxs))
     for c in tree.hidden:
         idxs = tree.span(c, hidden=True)
         if idxs:
-            items.append((min(idxs), idxs))
-    items.sort(key=lambda x: x[0])
-    return [idxs for _, idxs in items]
+            items.append((("hidden", c), idxs))
+    return sorted(items, key=lambda item: min(item[1]))
+
+
+def surface(tree: Tree, idxs: list[int], offsets: list[int], shown: dict[int, str]) -> str:
+    out, last = "", 0
+    for i in idxs:
+        if last and any(tree.token(k).rel != "punct" for k in range(last + 1, i)):
+            out += " … "
+        elif last and offsets[i - 1] > offsets[last - 1] + len(tree.token(last).form):
+            out += " "
+        out += shown.get(i, tree.token(i).form)
+        last = i
+    return out
+
+
+def role(unit: Unit, tree: Tree, key) -> str:
+    if isinstance(key, tuple):
+        return "advcl"
+    if tree.token(key).head:
+        return tree.token(key).rel
+    return "label" if unit.label else "main"
+
+
+def parent_key(tree: Tree, key):
+    if isinstance(key, tuple):
+        return key[1]
+    head = tree.token(key).head
+    return tree.unit_of(head) if head else None
 
 
 def _token_maps(
@@ -166,14 +192,19 @@ def extract_clauses(markdown: str, parsed_units: list[Unit], trees: list[Tree]) 
     for unit, tree in zip(parsed_units, trees):
         tok_lines = _unit_token_lines(unit, tree)
         tok_code_label, tok_is_url = _token_maps(unit, tree, tok_lines, labels)
-        for idxs in ordered_clauses(tree):
+        ordered, offsets = ordered_clauses(tree), tree.offsets(unit.text)
+        numbers = {key: n for n, (key, _) in enumerate(ordered, len(clauses))}
+        for key, idxs in ordered:
             raw_txt, ud_heads = _clause_heads(tree, idxs, tok_code_label, tok_is_url)
             c_lines = {tok_lines[i - 1] for i in idxs}
             clauses.append({
                 "g_idx": len(clauses),
                 "line": min(c_lines),
                 "lines": c_lines,
-                "text": raw_txt,
+                "text": surface(tree, idxs, offsets, tok_code_label),
+                "words": len(words(surface(tree, idxs, offsets, {}))),
+                "role": role(unit, tree, key),
+                "parent": numbers.get(parent_key(tree, key)),
                 "norm_text": norm_hyphen(raw_txt),
                 "ud_heads": ud_heads,
             })
@@ -426,6 +457,11 @@ def _collect_merged(
     return final_occ
 
 
+def clause_list(clauses: list[dict], topics: list[dict]) -> list[dict]:
+    return [{**{key: c[key] for key in ("line", "role", "words", "parent", "text")},
+             "topics": [tp["label"] for tp in topics if c["g_idx"] in tp["occ"]]} for c in clauses]
+
+
 def topic_stats(occ_by_topic: dict[str, list[int]], clauses: list[dict], source: str) -> dict:
     topics = []
     all_gaps = []
@@ -473,8 +509,9 @@ def analyze(
     trees: list[Tree],
     coref_data: dict | None,
     common: set[str],
-) -> dict:
+) -> tuple[dict, list[dict]]:
     clauses = extract_clauses(markdown, parsed_units, trees)
     source = "hybrid" if coref_data is not None else "ud"
     occ = build_occurrences(markdown, clauses, coref_data, common)
-    return topic_stats(occ, clauses, source)
+    stats = topic_stats(occ, clauses, source)
+    return stats, clause_list(clauses, stats["topics"])

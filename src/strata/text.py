@@ -21,7 +21,13 @@ STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 URL = re.compile(r"<?https?://[^\s`]+>?")
 CODE = re.compile(r"`[^`\n]+`")
 QUOTED = re.compile(r'"([^"]*\s[^"]*)"|“([^”]*\s[^”]*)”')
+LABEL_START, LABEL_END = "\ue002", "\ue003"
+LABEL_SPAN = re.compile(rf"{LABEL_START}[^{LABEL_END}]*{LABEL_END}")
 ARROW = re.compile(r"\s*(?:->|→|=>|⇒|<-|←)\s*")
+BOLD = r"(?P<mark>\*{2,3}|_{2,3})(?=\S)(?:(?!(?P=mark)).)*"
+BOLD_WORDS = re.compile(r"(\*{2,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1")
+BOLD_LINE = re.compile(rf"^\s*{BOLD}\S(?P=mark)\s*$")
+LABEL = re.compile(rf"^(?:\[[ xX]\])?(?P<lead>[^\w*\[`]*)(?P<name>{BOLD}(?:[.:!?](?P=mark)|\S(?P=mark)(?:\s*:|\s+[—–-])))(?=\s+\S)")
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S)")
 WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*|\d+(?:[.,]\d+)*%?")
 SYMBOLS = re.compile(r"[─-╿]+|[-+=|*_~#<>^/\\]{3,}")
@@ -48,6 +54,14 @@ class Unit:
     text: str
     spans: list[tuple[int, str]]
     alone: bool = False
+    label: bool = False
+
+    def __post_init__(self):
+        if self.text.startswith(LABEL_START) and self.text.endswith(LABEL_END):
+            self.label = True
+        if LABEL_START in self.text or LABEL_END in self.text:
+            self.text = self.text.replace(LABEL_START, "").replace(LABEL_END, "")
+            self.spans = [(n, part.replace(LABEL_START, "").replace(LABEL_END, "")) for n, part in self.spans]
 
 
 def words(text: str) -> list[str]:
@@ -66,8 +80,15 @@ def clean(text: str) -> str:
     return " ".join(text.replace("*", "").replace("__", "").split())
 
 
+def labelled(text: str) -> str:
+    found = LABEL.match(text)
+    if not found or any(m.start() < found.end() < m.end() for pat in (LINK, CODE) for m in pat.finditer(text)):
+        return clean(text)
+    return f"{found['lead']}{LABEL_START}{clean(found['name'])}{LABEL_END} {clean(text[found.end():])}"
+
+
 def drawing(line: str) -> bool:
-    shown = [c for c in line if not c.isspace()]
+    shown = [c for c in BOLD_WORDS.sub(r"\2", line) if not c.isspace()]
     return bool(shown) and sum(c.isalpha() for c in shown) < len(shown) * DRAWING_LETTERS
 
 
@@ -98,19 +119,33 @@ def unplain(line: str, code_block: bool) -> str:
     return cleaned
 
 
-def line_kind(line: str) -> str:
-    if HEADING.match(line):
+def line_kind(line: str, opens: bool) -> str:
+    if HEADING.match(line) or (opens and BOLD_LINE.match(line)):
         return "heading"
     return "item" if ITEM.match(line) or TREE.match(line) else "prose"
 
 
-def _split_located(text: str) -> list[tuple[int, str]]:
-    out = []
+def _split_plain(text: str, base: int):
     for p_start, part in iter_split(ARROW, text):
         for s_start, seg in iter_split(SENTENCE, part):
-            flat = " ".join(seg.split())
-            if words(flat):
-                out.append((p_start + s_start + (len(seg) - len(seg.lstrip())), flat))
+            yield base + p_start + s_start, seg
+
+
+def _split_segments(text: str):
+    pos = 0
+    for m in LABEL_SPAN.finditer(text):
+        yield from _split_plain(text[pos:m.start()], pos)
+        yield m.start(), m.group(0)
+        pos = m.end()
+    yield from _split_plain(text[pos:], pos)
+
+
+def _split_located(text: str) -> list[tuple[int, str]]:
+    out = []
+    for start, seg in _split_segments(text):
+        flat = " ".join(seg.split())
+        if words(flat):
+            out.append((start + (len(seg) - len(seg.lstrip())), flat))
     return out
 
 
@@ -136,7 +171,7 @@ def source_offset(pos: int, gaps: list[tuple[int, int]]) -> int:
     return pos + shift
 
 
-def read(number: int, raw: str, fenced: bool, code_block: bool = False) -> Line:
+def read(number: int, raw: str, fenced: bool, code_block: bool = False, opens: bool = True) -> Line:
     line = WIKI.sub(r"\1", QUOTE.sub("", raw))
     if line.strip().startswith("|") or DATA.match(line):
         pieces = [clean(c) for c in cells(line)]
@@ -146,8 +181,8 @@ def read(number: int, raw: str, fenced: bool, code_block: bool = False) -> Line:
     line = line if plain else unplain(line, code_block)
     if not line.strip():
         return Line(number, "break", "")
-    kind = line_kind(line)
-    text = clean(TREE.sub("", ITEM.sub("", HEADING.sub("", line))))
+    kind = line_kind(line, opens)
+    text = labelled(TREE.sub("", ITEM.sub("", HEADING.sub("", line))))
     outer, gaps = _quote_gaps(text)
     items = [(source_offset(off, gaps), s) for off, s in _split_located(outer)]
     quoted = []
@@ -267,7 +302,8 @@ def lines(markdown: str) -> list[Line]:
         if idx in fence_set:
             out.append(Line(number, "break", ""))
         else:
-            out.append(read(number, raw, idx in fenced_lines or idx in indented, idx in code_lines))
+            opens = not out or out[-1].kind != "prose"
+            out.append(read(number, raw, idx in fenced_lines or idx in indented, idx in code_lines, opens))
     return out
 
 
@@ -281,14 +317,13 @@ def iter_split(pattern: re.Pattern, text: str):
 
 def located_units(text: str, run: list[Line], base: int, alone: bool) -> list[tuple[int, Unit]]:
     out = []
-    for p_start, part in iter_split(ARROW, text):
-        for s_start, seg in iter_split(SENTENCE, part):
-            row = base + text[:p_start + s_start].count("\n")
-            spans = [(run[row + k].number, p.strip()) for k, p in enumerate(seg.split("\n")) if p.strip()]
-            flat = " ".join(p for _, p in spans)
-            if words(flat):
-                offset = p_start + s_start + (len(seg) - len(seg.lstrip()))
-                out.append((offset, Unit(spans[0][0], "prose", flat, spans, alone)))
+    for start, seg in _split_segments(text):
+        row = base + text[:start].count("\n")
+        spans = [(run[row + k].number, p.strip()) for k, p in enumerate(seg.split("\n")) if p.strip()]
+        flat = " ".join(p for _, p in spans)
+        if words(flat):
+            offset = start + (len(seg) - len(seg.lstrip()))
+            out.append((offset, Unit(spans[0][0], "prose", flat, spans, alone)))
     return out
 
 
