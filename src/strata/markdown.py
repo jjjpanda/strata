@@ -8,7 +8,7 @@ STYLES = {"strong": "bold", "emphasis": "italic", "strikethrough": "strike", "li
 SPACED_LINK = r"(?=!?\[[^\[\]]*\]\([^()<\"\n]* [^()\n]*\))" + LINK.pattern
 TREE_BREAK = r"(?:\\| *)\n[ \t]+(?=" + TREE.pattern.removeprefix("^") + ")"
 WIKI_INLINE = mistune.InlineParser()
-WIKI_INLINE.rules = ["codespan"]
+WIKI_INLINE.rules = ["escape", "codespan"]
 
 
 def parse_ref(inline, match, state) -> int:

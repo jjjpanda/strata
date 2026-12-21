@@ -1203,6 +1203,8 @@ def test_code_spans_in_wikilinks_and_spaced_links(parser):
         assert result["code_terms"] == [f"t{i}" for i in range(9)]
 
 
-def test_wikilink_preserves_markdown_chars():
+def test_wikilink_preserves_markdown_chars(parser):
     for name in ("__init__.py", "a*b*c", "a~~b~~c"):
         assert spans(f"[[{name}]]") == [(name, "link"), ("\n", "")]
+    for escaped in (r"[[note|\`a\`]]", r"[[note|foo\`bar`]]"):
+        assert score(escaped, parser=parser)["code_terms"] == []
