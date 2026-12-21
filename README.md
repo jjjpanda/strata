@@ -45,7 +45,8 @@ Default limits:
 {
   "reply_words": 150, "hard_words": 0.06, "sentence_words": 29,
   "breath_words": 16, "line_ideas": 2, "idea_words": 7.0,
-  "gap": 22, "block_words": 61, "block_lines": 4, "peak_live": 4
+  "gap": 22, "block_words": 61, "block_lines": 4, "peak_live": 4,
+  "code_spans": 8
 }
 ```
 

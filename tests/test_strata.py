@@ -1191,3 +1191,13 @@ def test_code_spans_flag_and_skip_fences(parser):
     detailed = report(result, detail=True)
     assert "alpha" in detailed
     assert f"counts clauses={len(result['clauses'])} code_spans=9 questions=1" in detailed
+
+
+def test_code_spans_in_wikilinks_and_spaced_links(parser):
+    spaced = " ".join(f"[`t{i}`](dir/my file.md)" for i in range(9))
+    wiki = " ".join(f"[[note|`t{i}`]]" for i in range(9))
+    for text in (spaced, wiki):
+        result = score(text, parser=parser)
+        assert "code_spans" in rules(result)
+        assert result["values"]["code_spans"] == 9
+        assert result["code_terms"] == [f"t{i}" for i in range(9)]

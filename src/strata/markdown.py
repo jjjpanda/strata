@@ -11,7 +11,10 @@ TREE_BREAK = r"(?:\\| *)\n[ \t]+(?=" + TREE.pattern.removeprefix("^") + ")"
 
 def parse_ref(inline, match, state) -> int:
     ref = WIKI.fullmatch(match[0].lstrip("!")) or LINK.fullmatch(match[0])
-    state.append_token({"type": "link", "children": [{"type": "text", "raw": ref[1]}]})
+    child = state.copy()
+    child.src = ref[1]
+    child.in_link = True
+    state.append_token({"type": "link", "children": inline.render(child)})
     return match.end()
 
 
