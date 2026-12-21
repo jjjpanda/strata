@@ -1201,3 +1201,8 @@ def test_code_spans_in_wikilinks_and_spaced_links(parser):
         assert "code_spans" in rules(result)
         assert result["values"]["code_spans"] == 9
         assert result["code_terms"] == [f"t{i}" for i in range(9)]
+
+
+def test_wikilink_preserves_markdown_chars():
+    for name in ("__init__.py", "a*b*c", "a~~b~~c"):
+        assert spans(f"[[{name}]]") == [(name, "link"), ("\n", "")]

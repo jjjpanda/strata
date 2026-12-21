@@ -7,14 +7,17 @@ from .text import LINK, TREE, WIKI
 STYLES = {"strong": "bold", "emphasis": "italic", "strikethrough": "strike", "link": "link", "image": "link"}
 SPACED_LINK = r"(?=!?\[[^\[\]]*\]\([^()<\"\n]* [^()\n]*\))" + LINK.pattern
 TREE_BREAK = r"(?:\\| *)\n[ \t]+(?=" + TREE.pattern.removeprefix("^") + ")"
+WIKI_INLINE = mistune.InlineParser()
+WIKI_INLINE.rules = ["codespan"]
 
 
 def parse_ref(inline, match, state) -> int:
-    ref = WIKI.fullmatch(match[0].lstrip("!")) or LINK.fullmatch(match[0])
+    wiki = WIKI.fullmatch(match[0].lstrip("!"))
+    ref = wiki or LINK.fullmatch(match[0])
     child = state.copy()
     child.src = ref[1]
     child.in_link = True
-    state.append_token({"type": "link", "children": inline.render(child)})
+    state.append_token({"type": "link", "children": (WIKI_INLINE if wiki else inline).render(child)})
     return match.end()
 
 
