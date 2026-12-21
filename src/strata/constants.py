@@ -11,9 +11,11 @@ LIMITS = {
     "block_words": 61,
     "block_lines": 4,
     "peak_live": 4,
+    "code_spans": 8,
 }
 HARD_SYLLABLES = 3
 HARD_MIN_WORDS = 17
+IDEA_MIN_WORDS = 15
 HARD_EXAMPLES = 5
 CODE_LINE_WORDS = 6
 CODE_INLINE_WORDS = 5

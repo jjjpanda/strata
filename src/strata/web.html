@@ -105,10 +105,11 @@ const RULES = {
   line_ideas: ["Clauses per line", "Max clauses packed onto one line"],
   idea_words: ["Words per clause", "Average words per clause; lower means less filler"],
   gap: ["Modifier distance", "Max words between a word and what it modifies"],
-  peak_live: ["Active topics at once", "Max topics open simultaneously before wrapping up"]
+  peak_live: ["Active topics at once", "Max topics open simultaneously before wrapping up"],
+  code_spans: ["Inline code spans", "Total inline backtick terms in the reply"]
 };
 const GROUPS = [
-  ["Length & blocks", ["reply_words", "hard_words", "block_words", "block_lines"]],
+  ["Length & blocks", ["reply_words", "hard_words", "code_spans", "block_words", "block_lines"]],
   ["Sentences & lines", ["sentence_words", "breath_words", "line_ideas", "idea_words", "gap"]],
   ["Topics", ["peak_live"]]
 ];

@@ -1168,3 +1168,43 @@ def test_hyphenated_code_mentions_count_once_with_coref(parser, mention, topic):
 ])
 def test_let_make_and_help_keep_their_verb(parser, text, count):
     assert parser.parse([text])[0].count() == count
+
+
+def test_short_clear_sentence_skips_idea_words(parser):
+    result = score("Antigravity's tool-done hook forgets to cancel the queued permission beep.", parser=parser)
+    assert result["passed"] and "idea_words" not in feedback.borderline(result)
+
+
+def test_code_spans_flag_and_skip_fences(parser):
+    text = (
+        "Check `alpha`, `beta`, `gamma`, `delta`, `epsilon`, `zeta`, `eta`, `theta`, and `alpha`.\n"
+        "```py\n"
+        "x = `not_counted`\n"
+        "```\n"
+        "Ready?"
+    )
+    result = score(text, parser=parser)
+    assert "code_spans" in rules(result)
+    assert result["values"]["code_spans"] == 9
+    assert result["questions"] == 1
+    assert "not_counted" not in result["code_terms"]
+    detailed = report(result, detail=True)
+    assert "alpha" in detailed
+    assert f"counts clauses={len(result['clauses'])} code_spans=9 questions=1" in detailed
+
+
+def test_code_spans_in_wikilinks_and_spaced_links(parser):
+    spaced = " ".join(f"[`t{i}`](dir/my file.md)" for i in range(9))
+    wiki = " ".join(f"[[note|`t{i}`]]" for i in range(9))
+    for text in (spaced, wiki):
+        result = score(text, parser=parser)
+        assert "code_spans" in rules(result)
+        assert result["values"]["code_spans"] == 9
+        assert result["code_terms"] == [f"t{i}" for i in range(9)]
+
+
+def test_wikilink_preserves_markdown_chars(parser):
+    for name in ("__init__.py", "a*b*c", "a~~b~~c"):
+        assert spans(f"[[{name}]]") == [(name, "link"), ("\n", "")]
+    for escaped in (r"[[note|\`a\`]]", r"[[note|foo\`bar`]]"):
+        assert score(escaped, parser=parser)["code_terms"] == []

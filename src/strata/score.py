@@ -4,7 +4,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import coref, macro
-from .constants import HARD_EXAMPLES, HARD_MIN_WORDS, HARD_SYLLABLES, LIMITS, LOSS_BELOW
+from .constants import HARD_EXAMPLES, HARD_MIN_WORDS, HARD_SYLLABLES, IDEA_MIN_WORDS, LIMITS, LOSS_BELOW
+from .markdown import code_terms
 from .text import Unit, blocks, lines, units, words
 from .tree import Parser, Token, Tree
 
@@ -44,13 +45,15 @@ class Flags:
                                   "fix": fix, "text": text, "severity": severity})
 
 
-def whole(flag: Flags, every: list[str], trees: list) -> tuple[float, int]:
+def whole(flag: Flags, every: list[str], trees: list, terms: list[str]) -> tuple[float, int]:
     items = [item for tree in trees for t in tree.tokens for item in parts(t)]
     difficult = Counter(w for w, lm in items if hard(w, lm))
     share = sum(difficult.values()) / max(len(items), HARD_MIN_WORDS)
     flag("reply_words", None, len(every), "Cut the reply to what the user needs.")
     flag("hard_words", None, share,
          f"Use short common words instead of: {', '.join(w for w, _ in difficult.most_common(HARD_EXAMPLES))}.")
+    top = ", ".join(term for term, _ in Counter(terms).most_common(HARD_EXAMPLES))
+    flag("code_spans", None, len(terms), f"Cut inline code terms or use plain words: {top}.")
     return share, len(items)
 
 
@@ -114,7 +117,8 @@ def line_ideas(flag: Flags, ideas: dict, total: int, every: list[str]) -> None:
         flag("line_ideas", number, count,
              f"Put one idea on each line. Break before '{tree.split_point()}'. Use a new line, a bullet or an arrow."
              if worst_count > 1 else "Put each sentence on its own line.", text)
-    flag("idea_words", None, len(every) / max(total, 1), "Cut words that do not add to an idea.")
+    if len(every) >= IDEA_MIN_WORDS:
+        flag("idea_words", None, len(every) / max(total, 1), "Cut words that do not add to an idea.")
 
 
 def block_sizes(flag: Flags, parsed: list) -> None:
@@ -154,7 +158,8 @@ def score(
     macro_res, clauses = macro.analyze(markdown, parsed_units, trees, coref_data, COMMON)
     grouped = [clause_groups(u, t) for u, t in zip(parsed_units, trees)]
     flag, every = Flags(limits), [w for line in parsed for w in words(line.text)]
-    share, counted = whole(flag, every, trees)
+    terms = code_terms(markdown)
+    share, counted = whole(flag, every, trees, terms)
     sentences = [sentence(flag, u, t, groups) for u, t, (groups, _) in zip(parsed_units, trees, grouped)]
     line_ideas(flag, group_ideas(parsed_units, trees, grouped), sum(map(idea_count, parsed_units, trees)), every)
     block_sizes(flag, parsed)
@@ -162,8 +167,10 @@ def score(
     fix_text = f"{macro_res['peak_live']} topics open at once ({names}). Finish one before starting another, or cut side threads."
     flag("peak_live", macro_res["peak_line"], macro_res["peak_live"], fix_text)
     flag.problems.sort(key=lambda p: -p["severity"])
+    questions = sum(s["text"].rstrip().endswith("?") for s in sentences)
     return {"passed": not flag.problems, "loss": loss(flag), "limits": limits, "defaults": LIMITS, "words": len(every),
-            "hard_words": share, "counted_words": counted, "values": flag.values, "sentences": sentences, "clauses": clauses, "problems": flag.problems, "macro": macro_res}
+            "hard_words": share, "counted_words": counted, "code_terms": terms, "questions": questions,
+            "values": flag.values, "sentences": sentences, "clauses": clauses, "problems": flag.problems, "macro": macro_res}
 
 
 def shown(value):
@@ -193,5 +200,6 @@ def report(result: dict, detail: bool = False) -> str:
     if macro_res.get("topics_count"):
         spans = ", ".join(f"{tp['label']} (L{tp['first_line']}-L{tp['last_line']})" for tp in macro_res["topics"])
         rows += ["", f"macro [{macro_res['source']}] peak_live={macro_res['peak_live']} topic_jump={macro_res['topic_jump']}: {spans}"]
+    rows += ["", f"counts clauses={len(result.get('clauses', []))} code_spans={len(result.get('code_terms', []))} questions={result.get('questions', 0)}"]
     rows += ["", f"limits {json.dumps(result['limits'])}", f"defaults {json.dumps(result['defaults'])}"]
     return "\n".join(rows)
