@@ -105,5 +105,19 @@ def block_spans(tokens: list[dict], base: str = ""):
                 yield line + "\n", tag
 
 
+def _code_terms(tokens: list[dict]) -> list[str]:
+    out = []
+    for token in tokens:
+        if token["type"] == "codespan":
+            out.append(token["raw"])
+        elif "children" in token:
+            out.extend(_code_terms(token["children"]))
+    return out
+
+
+def code_terms(markdown: str) -> list[str]:
+    return _code_terms(PARSE(markdown))
+
+
 def spans(markdown: str) -> list[tuple[str, str]]:
     return list(block_spans(PARSE(markdown)))
