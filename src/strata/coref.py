@@ -34,7 +34,7 @@ LOCK_BEAT = 5.0
 OFF_VALUES = {"", "0", "off", "false", "none"}
 OFF_HINT = "Pass --no-coref to score without it."
 MISSING = f"fastcoref is not installed. Set it up as the strata README shows. {OFF_HINT}"
-NOT_READY = f"fastcoref is not ready. It may be starting, busy, or downloading its model. Run `strata coref` to check. {OFF_HINT}"
+NOT_READY = "fastcoref is not ready. It may be starting, busy, or downloading its model. Run `strata coref` to check."
 
 
 class CorefError(RuntimeError):

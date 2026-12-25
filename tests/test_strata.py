@@ -485,7 +485,57 @@ def test_answers_are_kept_for_training(tmp_path, monkeypatch):
         feedback.save(question, {"reply": "Run it.", "values": {"i": 3}, "limits": {"i": 2}, "prefs": str(tmp_path / "p.json")})
         feedback.answer(str(question))
     rows = [json.loads(line) for line in feedback.ANSWERS.read_text(encoding="utf-8").splitlines()]
-    assert [(r["reply"], r["good"]) for r in rows] == [("Run it.", False)] * 2
+    assert [(r["reply"], r["good"], r["rules"]) for r in rows] == [("Run it.", False, ["i"])] * 2
+    assert feedback.history()["i"][0] == 2
+
+
+def test_each_rule_backs_off_then_settles(tmp_path, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(feedback.time, "time", lambda: clock[0])
+    monkeypatch.setattr(feedback.subprocess, "Popen", lambda *a, **k: None)
+
+    def asked(*rules):
+        feedback.QUESTION.unlink(missing_ok=True)
+        feedback.ASKED.unlink(missing_ok=True)
+        values = dict.fromkeys(rules, 2)
+        feedback.ask("reply", {"values": values, "limits": values, "defaults": values}, tmp_path / "p.json")
+        return set(feedback.load(feedback.QUESTION, {}).get("values", {}))
+
+    for wait in (3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600):
+        feedback.keep({"reply": "r", "good": True, "rules": ["gap"]})
+        clock[0] += wait - 1
+        assert asked("gap", "line_ideas") == {"line_ideas"}
+        clock[0] += 1
+        assert asked("gap") == {"gap"}
+    feedback.keep({"reply": "r", "good": True, "rules": ["gap"]})
+    feedback.keep({"reply": "r", "good": True, "rules": ["line_ideas"]})
+    clock[0] += 365 * 24 * 3600
+    assert asked("gap", "line_ideas") == {"line_ideas"}
+
+
+@pytest.mark.parametrize("argv, left", [(["reset", "gap"], {"line_ideas"}), (["reset"], set())])
+def test_reset_clears_one_or_all_rules(argv, left):
+    for _ in range(5):
+        feedback.keep({"reply": "r", "good": True, "rules": ["gap", "line_ideas"]})
+    assert run(argv) == 0
+    assert set(feedback.history()) == left
+    assert len(feedback.ANSWERS.read_text(encoding="utf-8").splitlines()) == 6
+
+
+def test_reset_rejects_an_unknown_rule():
+    with pytest.raises(SystemExit):
+        run(["reset", "gaps"])
+
+
+def test_old_and_broken_answer_rows_are_ignored():
+    feedback.ANSWERS.write_bytes(
+        b'{"reply": "old", "good": true, "time": 1}\nnot json\n\xff\n[1]\n5\n{"rules": 3}\n'
+        b'{"rules": ["gap"]}\n{"rules": ["gap"], "time": 2}\n{"rules": ["ga')
+    assert feedback.history() == {"gap": (1, 2.0)}
+
+
+def test_not_ready_has_no_off_hint():
+    assert "--no-coref" not in coref.NOT_READY
 
 
 def test_serve_routes(parser):
