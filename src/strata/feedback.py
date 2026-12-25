@@ -10,6 +10,7 @@ from . import dialog
 from .constants import (
     ANSWERS,
     ASKED,
+    BACKOFF,
     BAND,
     CLAMP,
     HARD_MIN_WORDS,
@@ -47,8 +48,32 @@ def borderline(result: dict) -> dict:
             if rule not in skipped and limits.get(rule) and near(value, limits[rule], isinstance(defaults.get(rule), int))}
 
 
+def history() -> dict[str, tuple[int, float]]:
+    seen: dict[str, tuple[int, float]] = {}
+    try:
+        rows = ANSWERS.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return seen
+    for line in rows:
+        try:
+            row = json.loads(line)
+            for rule in row.get("reset", []):
+                seen.pop(rule, None)
+            for rule in row.get("rules", []):
+                seen[rule] = (seen.get(rule, (0, 0))[0] + 1, float(row["time"]))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return seen
+
+
+def due(rule: str, seen: dict) -> bool:
+    count, last = seen.get(rule, (0, 0))
+    return not count or count <= len(BACKOFF) and time.time() - last >= BACKOFF[count - 1]
+
+
 def ask(reply: str, result: dict, prefs: Path) -> None:
-    values = borderline(result)
+    seen = history()
+    values = {rule: value for rule, value in borderline(result).items() if due(rule, seen)}
     if not values or time.time() - load(ASKED, 0) < QUIET:
         return
     save(ASKED, time.time())
@@ -79,10 +104,14 @@ def learn(prefs: dict, question: dict, good: bool) -> dict:
     return prefs
 
 
-def keep(reply: str, good: bool) -> None:
+def keep(row: dict) -> None:
     ANSWERS.parent.mkdir(parents=True, exist_ok=True)
     with ANSWERS.open("a", encoding="utf-8") as out:
-        out.write(json.dumps({"reply": reply, "good": good, "time": time.time()}) + "\n")
+        out.write(json.dumps({**row, "time": time.time()}) + "\n")
+
+
+def reset(rules: list[str]) -> None:
+    keep({"reset": rules})
 
 
 def answer(path: str) -> None:
@@ -93,6 +122,6 @@ def answer(path: str) -> None:
     near = ", ".join(f"{rule} {value}/{question['limits'][rule]}" for rule, value in question["values"].items())
     good = dialog.ask(question["reply"], f"Near the limit: {near}\nWas this reply good?")
     if good is not None:
-        keep(question["reply"], good)
+        keep({"reply": question["reply"], "good": good, "rules": list(question["values"])})
         prefs = Path(question.get("prefs", PREFS))
         save(prefs, learn(load(prefs, {}), question, good))

@@ -20,6 +20,8 @@ def build() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="Open a local page to paste text and see its analysis")
     served.add_argument("--port", type=int, default=8765)
     served.add_argument("--prefs", type=Path, default=feedback.PREFS, help="User limits file")
+    resetting = commands.add_parser("reset", help="Let --ask tune settled rules again")
+    resetting.add_argument("rule", nargs="?", choices=list(LIMITS), help="Rule to reset; all if omitted")
     corefed = commands.add_parser("coref", help="Run the local fastcoref daemon")
     corefed.add_argument("--port", type=int, default=COREF_PORT)
     corefed.add_argument("--idle", type=float, default=None)
@@ -50,6 +52,9 @@ def run(argv: list[str] | None = None) -> int:
         os.environ["STRATA_COREF_URL"] = "off"
     if args.command == "ask":
         feedback.answer(args.file)
+        return 0
+    if args.command == "reset":
+        feedback.reset([args.rule] if args.rule else list(LIMITS))
         return 0
     if args.command == "coref":
         return daemon(args)

@@ -30,6 +30,7 @@ ANSWERS = HOME / "prose-answers.jsonl"
 BAND = (0.85, 1.15)
 WHOLE_BAND = 1
 QUIET = 3600
+BACKOFF = (3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600)
 SHRINK = 0.95
 CLAMP = (0.5, 2)
 TIMEOUT_MS = 5 * 60 * 1000

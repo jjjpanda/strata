@@ -67,6 +67,8 @@ Strata reads plain Markdown. Agent hooks send JSON, so pull the reply out first,
 
 Pass `--ask` to `check`, `score`, or `loss`. Borderline replies pop up at most once an hour to tune `~/.agents/prose.json` (or `--prefs`).
 
+Each rule asks less often as you answer, then stops. `strata reset [rule]` starts it asking again and keeps learned limits.
+
 ![reply check popup](docs/popup.png)
 
 ## Coreference
