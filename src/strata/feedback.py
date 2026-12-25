@@ -49,7 +49,6 @@ def borderline(result: dict) -> dict:
 
 
 def history() -> dict[str, tuple[int, float]]:
-    """Each rule's answer count and last answer time since its latest reset."""
     seen: dict[str, tuple[int, float]] = {}
     try:
         rows = ANSWERS.read_text(encoding="utf-8", errors="replace").splitlines()
